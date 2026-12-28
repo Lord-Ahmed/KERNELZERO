@@ -30,7 +30,7 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
       {
         label: 'Act I — Nodes & Research',
         detail:
-          'Deploy T1–T8 generator nodes and compile per-run exploits in RESEARCH (unlocks at 35 B lifetime). Hit node milestone thresholds (10, 25, 50, 100, 150, 200) for massive compounding multipliers.',
+          'Deploy T1–T8 generator nodes and compile 28 per-run exploits in RESEARCH (unlocks at 35 B lifetime, including Crit Chance & Combo Pipeline upgrades). Hit node milestone thresholds (10, 25, 50, 100, 150, 200) and unlock 32 Achievements for compounding multipliers.',
       },
       {
         label: 'Tactical Contracts (OPS)',
@@ -137,6 +137,16 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
         label: 'Target Firewall Scaling & ICE Modifiers',
         detail:
           'Each target carries a unique ICE Modifier (e.g. WEAK_AUTH +10% Crit Mult, OPEN_PORT +15% Click Dmg, THERMAL_TAP +25% Redline Dmg, KEY_ESCROW +15% Breach Matrix 0x Shards, SIGNAL_RELAY +25% Overclock Duration, or +20%–35% Target 0x Shards). Breaching a tier once unlocks the next host.',
+      },
+      {
+        label: 'Target Mastery Stars (5 / 15 / 30 Breaches)',
+        detail:
+          'Breaching each host 5, 15, and 30 times awards 1★, 2★, and 3★ Mastery (up to 24★ total across 8 targets). Every Mastery Star grants +5% permanent Global BPS, and each target rank adds +10% 0x Shards from that host.',
+      },
+      {
+        label: 'Cyberdeck Hardware Rig (4 Permanent Slots)',
+        detail:
+          'Spend 0x Shards in Darknet to permanently unlock 12 Cyberdeck modules across CPU, NIC, COOLING, and DECRYPTOR slots. Hot-swap equipped modules anytime; unlocked hardware persists across WIPE & REBOOT.',
       },
       {
         label: '2s Cron Auto-Buyers',

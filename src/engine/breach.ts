@@ -48,6 +48,7 @@ export function generateBreachPuzzle(
   unlockedTargetTier: number,
   shardMult = 1,
   rng: () => number = Math.random,
+  bonusTimerSec = 0,
 ): BreachPuzzle {
   const path: BreachCell[] = [];
   const used = new Set<string>();
@@ -130,7 +131,7 @@ export function generateBreachPuzzle(
   return {
     grid,
     bufferSize,
-    timerSec: bufferSize === 5 ? 25 : 20,
+    timerSec: (bufferSize === 5 ? 25 : 20) + Math.max(0, bonusTimerSec),
     daemons,
     solutionPath: path,
   };

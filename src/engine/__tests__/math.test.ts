@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { D, bulkCost, maxBuy, singleCost } from '../decimal';
 import { GENERATORS } from '../data/generators';
+import { UPGRADES } from '../data/upgrades';
+import { ACHIEVEMENT_MAP } from '../data/achievements';
 import { advanceContractProgress, generateContractSlot } from '../data/contracts';
 import { createInitialState } from '../defaults';
 import {
@@ -17,13 +19,19 @@ import {
   computeTotalRootRaw,
   getBreachShardIceMultiplier,
   getComboMultiplier,
+  getComboStepBonus,
   getCritChance,
   getCritMultiplier,
+  getFluxParams,
+  getHeatParams,
+  getMasteryBpsMultiplier,
   getMilestoneMultiplier,
   getOverclockDurationIceMultiplier,
   getRedlineBonus,
+  getTargetMasteryRank,
   getTargetReward,
   getTargetRewardForCount,
+  getTotalMasteryStars,
   isRedlineActive,
   isTargetBreachUnlocked,
   isTargetUnlocked,
@@ -462,5 +470,268 @@ describe('engine/decimal & math', () => {
     }
     expect(useGameStore.getState().contracts[1].rerollCooldownSec).toBe(0);
     expect(useGameStore.getState().rerollContract(rerolledSlot.id)).toBe(true);
+  });
+
+  it('verifies all 12 Cyberdeck Hardware modules mechanical effects', () => {
+    // 1. cpu_overclock (+35% Click Power, +5% Crit Chance)
+    const baseState = createInitialState();
+    baseState.generators.macro.boughtCount = 10;
+    const baseProd = computeProduction(baseState);
+    expect(getCritChance(baseState)).toBeCloseTo(0.08, 9);
+
+    const ocState = createInitialState();
+    ocState.generators.macro.boughtCount = 10;
+    ocState.equippedHardware.cpu = 'cpu_overclock';
+    const ocProd = computeProduction(ocState);
+    expect(ocProd.clickPower.div(baseProd.clickPower).toNumber()).toBeCloseTo(1.35, 6);
+    expect(getCritChance(ocState)).toBeCloseTo(0.13, 9);
+
+    // 2. cpu_threadripper (+45% Global BPS)
+    const trState = createInitialState();
+    trState.generators.macro.boughtCount = 10;
+    trState.equippedHardware.cpu = 'cpu_threadripper';
+    const trProd = computeProduction(trState);
+    expect(trProd.totalBps.div(baseProd.totalBps).toNumber()).toBeCloseTo(1.45, 6);
+
+    // 3. cpu_neural (+25% Contract Rewards & +0.5× Crit Multiplier)
+    expect(getCritMultiplier('home_router', ocState.equippedHardware)).toBeCloseTo(3.3, 9);
+    const neuralState = createInitialState();
+    neuralState.unlockedAct = 2;
+    neuralState.equippedHardware.cpu = 'cpu_neural';
+    expect(getCritMultiplier('home_router', neuralState.equippedHardware)).toBeCloseTo(3.8, 9);
+    const randSpy = vi.spyOn(Math, 'random').mockReturnValue(0.05); // deterministic inject_clicks
+    const baseContractState = createInitialState();
+    baseContractState.unlockedAct = 2;
+    const baseContract = generateContractSlot(1, baseContractState);
+    const neuralContract = generateContractSlot(2, neuralState);
+    randSpy.mockRestore();
+    expect(neuralContract.rewardBytes.div(baseContract.rewardBytes).toNumber()).toBeCloseTo(1.25, 6);
+    expect(neuralContract.rewardShards).toBe(Math.round(baseContract.rewardShards * 1.25));
+    expect(neuralContract.rewardFluxSec).toBe(Math.round(baseContract.rewardFluxSec * 1.25));
+
+    // 4. nic_dual (+25% Firewall Damage to Targets)
+    const nicDualEquip = { ...baseState.equippedHardware, nic: 'nic_dual' as const };
+    expect(
+      computeTargetDamageForHit('home_router', D(100), false, false, nicDualEquip).toNumber(),
+    ).toBeCloseTo(125, 9);
+
+    // 5. nic_ghost (-25% Heat gain per click)
+    const baseHp = getHeatParams(baseState);
+    const ghostState = createInitialState();
+    ghostState.equippedHardware.nic = 'nic_ghost';
+    const ghostHp = getHeatParams(ghostState);
+    expect(ghostHp.heatGainPerClick).toBeCloseTo(baseHp.heatGainPerClick * 0.75, 9);
+
+    // 6. nic_harvester (+35% Signal & Breach Surge duration)
+    const harvEquip = { ...baseState.equippedHardware, nic: 'nic_harvester' as const };
+    expect(getOverclockDurationIceMultiplier('home_router', harvEquip)).toBeCloseTo(1.35, 9);
+    expect(getOverclockDurationIceMultiplier('orbital_sat', harvEquip)).toBeCloseTo(1.25 * 1.35, 9);
+
+    // 7. cool_vapor (+4.0%/s passive Heat cooling)
+    const vaporState = createInitialState();
+    vaporState.equippedHardware.cooling = 'cool_vapor';
+    expect(getHeatParams(vaporState).heatCoolPerSec).toBeCloseTo(baseHp.heatCoolPerSec + 4.0, 9);
+
+    // 8. cool_redline (+20pp Redline bonus & Redline max +2%, cap 1.45)
+    const redHwState = createInitialState();
+    redHwState.equippedHardware.cooling = 'cool_redline';
+    const redHwHp = getHeatParams(redHwState);
+    expect(redHwHp.redlineBonus).toBeCloseTo(0.7, 9);
+    expect(redHwHp.redlineMax).toBe(97);
+
+    // Max cap with cool_redline: 0.5 + 0.15 + 0.35 + 0.25 + 0.20 = 1.45
+    redHwState.shardItems.proxy_2 = true;
+    redHwState.kernelNodes.k_overclk = true;
+    redHwState.factions = ['red_line'];
+    const cappedHwHp = getHeatParams(redHwState);
+    expect(cappedHwHp.redlineBonus).toBeCloseTo(1.45, 9);
+    expect(cappedHwHp.redlineMax).toBe(98);
+
+    // 9. cool_siphon (+0.4% BPS per 1% current Heat even outside Redline)
+    const siphonState = createInitialState();
+    siphonState.generators.macro.boughtCount = 10;
+    siphonState.equippedHardware.cooling = 'cool_siphon';
+    siphonState.heat = 50; // outside Redline (70-95)
+    const siphonProd = computeProduction(siphonState);
+    expect(siphonProd.redlineActive).toBe(false);
+    expect(siphonProd.totalBps.div(baseProd.totalBps).toNumber()).toBeCloseTo(1.2, 6);
+
+    // 10. dec_matrix (+20% Breach Matrix 0x Shards)
+    useGameStore.getState().hardReset();
+    useGameStore.setState({
+      unlockedAct: 2,
+      activeTargetId: 'home_router',
+      breachStreak: 0,
+      unlockedHardware: { ...useGameStore.getState().unlockedHardware, dec_matrix: true },
+      equippedHardware: { ...useGameStore.getState().equippedHardware, decryptor: 'dec_matrix' },
+    });
+    const d1 = {
+      id: 1,
+      label: 'DATAMINE_V1',
+      sequence: ['1C'] as ('1C')[],
+      rewardKind: 'shards' as const,
+      rewardText: '+10 0x',
+      shardReward: 10,
+    };
+    const decRes = useGameStore.getState().completeBreach([d1], false);
+    expect(decRes.shardsGained).toBe(12); // Math.round(10 * 1.0 * 1.0 * 1.2)
+
+    // 11. dec_rootkit (+25% Target 0x Shard yield)
+    expect(getTargetRewardForCount('home_router', 0, false, false)).toBe(2);
+    expect(getTargetRewardForCount('home_router', 0, false, true)).toBe(Math.round(2 * 1.25));
+    expect(getTargetRewardForCount('indie_saas', 0, false, true)).toBe(Math.round(12 * 1.2 * 1.25));
+
+    // 12. dec_chronos (+30% Offline Overclock Flux rate & +2h Flux bank cap)
+    const baseFlux = getFluxParams(baseState);
+    const chronosState = createInitialState();
+    chronosState.equippedHardware.decryptor = 'dec_chronos';
+    const chronosFlux = getFluxParams(chronosState);
+    expect(chronosFlux.ratePerHourSec).toBeCloseTo(baseFlux.ratePerHourSec * 1.3, 6);
+    expect(chronosFlux.maxBankSec).toBe(baseFlux.maxBankSec + 2 * 3600);
+  });
+
+  it('computes Target Mastery ranks, stars, +5%/star global BPS, and +10%/rank target shards', () => {
+    expect(getTargetMasteryRank(0)).toBe(0);
+    expect(getTargetMasteryRank(4)).toBe(0);
+    expect(getTargetMasteryRank(5)).toBe(1);
+    expect(getTargetMasteryRank(14)).toBe(1);
+    expect(getTargetMasteryRank(15)).toBe(2);
+    expect(getTargetMasteryRank(29)).toBe(2);
+    expect(getTargetMasteryRank(30)).toBe(3);
+
+    expect(getMasteryBpsMultiplier(0)).toBe(1);
+    expect(getMasteryBpsMultiplier(6)).toBeCloseTo(1.3, 9);
+    expect(getMasteryBpsMultiplier(24)).toBeCloseTo(2.2, 9);
+
+    const state = createInitialState();
+    state.generators.macro.boughtCount = 10;
+    const baseProd = computeProduction(state);
+
+    state.targets.home_router.breachCount = 5; // +1 star
+    state.targets.cafe_pos.breachCount = 15; // +2 stars
+    state.targets.indie_saas.breachCount = 30; // +3 stars => 6 stars total (+30% BPS)
+    expect(getTotalMasteryStars(state.targets)).toBe(6);
+
+    const masteredProd = computeProduction(state);
+    expect(masteredProd.totalBps.div(baseProd.totalBps).toNumber()).toBeCloseTo(1.3, 6);
+
+    // +10%/rank target shard bonus (rank 3 -> 1.3×)
+    const noRankReward = getTargetRewardForCount('home_router', 0, false, false);
+    const rank3Reward = getTargetRewardForCount('home_router', 30, false, false);
+    expect(noRankReward).toBe(2);
+    expect(rank3Reward).toBe(Math.round(2 * Math.pow(1.5, 30) * 1.3));
+  });
+
+  it('verifies u_keylog, u_combo_pipe, and computeProductionBreakdown parity with hardware & mastery', () => {
+    expect(UPGRADES).toHaveLength(28);
+
+    const state = createInitialState();
+    state.generators.macro.boughtCount = 25;
+    state.generators.scanner.boughtCount = 10;
+    state.targets.home_router.breachCount = 15; // 2 stars
+    state.upgrades.u_keylog = true;
+    state.upgrades.u_combo_pipe = true;
+    state.upgrades.u_hyperbus = true;
+    state.equippedHardware.cpu = 'cpu_threadripper';
+    state.equippedHardware.cooling = 'cool_siphon';
+    state.heat = 40;
+    state.comboCount = 10;
+
+    expect(getCritChance(state)).toBeCloseTo(0.11, 9);
+    expect(getComboStepBonus(state.upgrades)).toBeCloseTo(0.13, 9);
+    expect(getComboMultiplier(10, state.upgrades)).toBeCloseTo(2.3, 9);
+
+    const snap = computeProduction(state);
+    const brk = computeProductionBreakdown(state);
+    expect(brk.totalBps.eq(snap.totalBps)).toBe(true);
+    expect(brk.baseBps.eq(snap.baseBps)).toBe(true);
+    expect(brk.clickPower.eq(snap.clickPower)).toBe(true);
+    expect(brk.hardwareBpsMult).toBe(1.45);
+    expect(brk.hardwareClickMult).toBe(1);
+    expect(brk.thermalSiphonMult).toBeCloseTo(1.16, 9);
+    expect(brk.masteryStars).toBe(2);
+    expect(brk.masteryBpsMult).toBeCloseTo(1.1, 9);
+    expect(brk.comboStepBonus).toBeCloseTo(0.13, 9);
+    expect(brk.comboMult).toBeCloseTo(2.3, 9);
+    expect(brk.critChance).toBeCloseTo(0.11, 9);
+  });
+
+  it('buyHardware & equipHardware manage 0x deduction, auto-equip upgrade rule, and wipe persistence', () => {
+    useGameStore.getState().hardReset();
+    useGameStore.setState({ shards: 50, unlockedAct: 3 });
+
+    // Buy cpu_overclock (10 0x) -> auto-equips into empty cpu slot
+    expect(useGameStore.getState().buyHardware('cpu_overclock')).toBe(true);
+    expect(useGameStore.getState().shards).toBe(40);
+    expect(useGameStore.getState().unlockedHardware.cpu_overclock).toBe(true);
+    expect(useGameStore.getState().equippedHardware.cpu).toBe('cpu_overclock');
+
+    // Buy higher-cost cpu_threadripper (30 0x) -> auto-equips over cpu_overclock
+    expect(useGameStore.getState().buyHardware('cpu_threadripper')).toBe(true);
+    expect(useGameStore.getState().shards).toBe(10);
+    expect(useGameStore.getState().equippedHardware.cpu).toBe('cpu_threadripper');
+
+    // Swap back to cpu_overclock via equipHardware
+    expect(useGameStore.getState().equipHardware('cpu_overclock')).toBe(true);
+    expect(useGameStore.getState().equippedHardware.cpu).toBe('cpu_overclock');
+    // Re-equipping same module returns false
+    expect(useGameStore.getState().equipHardware('cpu_overclock')).toBe(false);
+    // Equipping unowned module returns false
+    expect(useGameStore.getState().equipHardware('cpu_neural')).toBe(false);
+
+    // Buying cheaper module when higher-cost is equipped does NOT overwrite equipped
+    useGameStore.setState({ shards: 100 });
+    expect(useGameStore.getState().equipHardware('cpu_threadripper')).toBe(true);
+    useGameStore.setState({
+      unlockedHardware: { ...useGameStore.getState().unlockedHardware, cpu_overclock: false },
+    });
+    expect(useGameStore.getState().buyHardware('cpu_overclock')).toBe(true);
+    expect(useGameStore.getState().equippedHardware.cpu).toBe('cpu_threadripper');
+
+    // Preserved across wipeAndReboot, reset on hardReset
+    useGameStore.setState({ lifetimeBytes: D(5e8), totalEarnedRoot: 0 });
+    expect(useGameStore.getState().wipeAndReboot()).toBe(true);
+    expect(useGameStore.getState().unlockedHardware.cpu_threadripper).toBe(true);
+    expect(useGameStore.getState().equippedHardware.cpu).toBe('cpu_threadripper');
+
+    useGameStore.getState().hardReset();
+    expect(useGameStore.getState().unlockedHardware.cpu_threadripper).toBe(false);
+    expect(useGameStore.getState().equippedHardware.cpu).toBeNull();
+  });
+
+  it('evaluates new Iteration 3 achievement predicates cleanly', () => {
+    const s = createInitialState();
+    s.stats.totalCrits = 100;
+    s.stats.contractsCompleted = 25;
+    s.breachStreak = 5;
+    s.targets.home_router.breachCount = 30;
+    s.targets.cafe_pos.breachCount = 30;
+    s.targets.indie_saas.breachCount = 30;
+    s.targets.reg_bank.breachCount = 30; // 12 stars
+    s.unlockedHardware.cpu_overclock = true;
+    s.equippedHardware = {
+      cpu: 'cpu_overclock',
+      nic: 'nic_dual',
+      cooling: 'cool_vapor',
+      decryptor: 'dec_matrix',
+    };
+    for (const u of UPGRADES) {
+      s.upgrades[u.id] = true;
+    }
+    s.lifetimeBytes = D(1e15);
+    s.totalEarnedRoot = 100;
+
+    expect(ACHIEVEMENT_MAP.crit_10.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.crit_100.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.contracts_5.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.contracts_25.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.streak_5.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.mastery_3.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.mastery_12.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.hardware_1.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.hardware_4.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.research_all.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.bytes_1pb.check(s)).toBe(true);
+    expect(ACHIEVEMENT_MAP.root_100.check(s)).toBe(true);
   });
 });

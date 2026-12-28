@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../decimal';
 import { createInitialState } from '../defaults';
+import { UPGRADES } from '../data/upgrades';
+import { ACHIEVEMENTS } from '../data/achievements';
 import { computeProduction, simulateOfflineProgress } from '../math';
-import { exportSaveBase64, importSaveBase64, migrateSave, serializeState } from '../save';
+import { SAVE_VERSION, deserializeState, exportSaveBase64, importSaveBase64, migrateSave, serializeState } from '../save';
 import { useGameStore } from '../../store/gameStore';
 
 function fnv1aChecksum(payload: string): string {
@@ -174,7 +176,7 @@ describe('engine/save & Immutable Cron persistence', () => {
     };
     const migrated = migrateSave(rawCopy);
     expect(migrated).not.toBeNull();
-    expect(migrated?.version).toBe(3);
+    expect(migrated?.version).toBe(4);
     expect((migrated?.stats as Record<string, unknown>).maxBps).toBe('0');
     expect((migrated?.stats as Record<string, unknown>).totalCrits).toBe(0);
     expect((migrated?.stats as Record<string, unknown>).contractsCompleted).toBe(0);
@@ -300,9 +302,104 @@ describe('engine/save & Immutable Cron persistence', () => {
       stats: Record<string, unknown>;
     };
     const migrated = migrateSave(rawV2Copy);
-    expect(migrated?.version).toBe(3);
+    expect(migrated?.version).toBe(4);
     expect(rawV2Copy.version).toBe(2);
     expect('totalCrits' in rawV2Copy.stats).toBe(false);
+  });
+
+  it('roundtrips SAVE_VERSION = 4 hardware rig, 36000s fluxSeconds, 28 upgrades, and 32 achievements cleanly', () => {
+    expect(SAVE_VERSION).toBe(4);
+    const state = createInitialState(1700000000000);
+    state.unlockedHardware.cpu_threadripper = true;
+    state.unlockedHardware.nic_dual = true;
+    state.unlockedHardware.cool_siphon = true;
+    state.unlockedHardware.dec_chronos = true;
+    state.equippedHardware = {
+      cpu: 'cpu_threadripper',
+      nic: 'nic_dual',
+      cooling: 'cool_siphon',
+      decryptor: 'dec_chronos',
+    };
+    state.fluxSeconds = 10 * 3600; // 36000s
+    for (const u of UPGRADES) {
+      state.upgrades[u.id] = true;
+    }
+    for (const a of ACHIEVEMENTS) {
+      state.achievements[a.id] = true;
+    }
+
+    const encoded = exportSaveBase64(state);
+    const res = importSaveBase64(encoded);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.state.unlockedHardware.cpu_threadripper).toBe(true);
+    expect(res.state.unlockedHardware.dec_chronos).toBe(true);
+    expect(res.state.equippedHardware).toEqual(state.equippedHardware);
+    expect(res.state.fluxSeconds).toBe(36000);
+    expect(UPGRADES.every((u) => res.state.upgrades[u.id])).toBe(true);
+    expect(ACHIEVEMENTS.every((a) => res.state.achievements[a.id])).toBe(true);
+  });
+
+  it('migrates real v3 Base64 payload to v4 without mutating input and sanitizes invalid/unowned equippedHardware', () => {
+    const baseState = createInitialState(1700000000000);
+    baseState.bytes = D(99999);
+    const v4Serialized = serializeState(baseState);
+    const v3Data: Record<string, unknown> = {
+      ...v4Serialized,
+      version: 3,
+    };
+    delete v3Data.unlockedHardware;
+    delete v3Data.equippedHardware;
+
+    const envelope = {
+      v: 3,
+      d: v3Data,
+      c: fnv1aChecksum(JSON.stringify(v3Data)),
+    };
+    const v3Base64 = encodeUtf8Base64(JSON.stringify(envelope));
+    const imported = importSaveBase64(v3Base64);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+
+    expect(imported.state.bytes.eq(D(99999))).toBe(true);
+    expect(imported.state.unlockedHardware.cpu_overclock).toBe(false);
+    expect(imported.state.equippedHardware).toEqual({
+      cpu: null,
+      nic: null,
+      cooling: null,
+      decryptor: null,
+    });
+
+    const rawV3Copy = JSON.parse(JSON.stringify(v3Data)) as Record<string, unknown>;
+    const migrated = migrateSave(rawV3Copy);
+    expect(migrated?.version).toBe(4);
+    expect(rawV3Copy.version).toBe(3);
+
+    // Sanitize unowned / wrong-slot / unknown equippedHardware entries
+    const tamperedRaw = {
+      ...v4Serialized,
+      version: 4,
+      unlockedHardware: {
+        ...v4Serialized.unlockedHardware,
+        cpu_overclock: true,
+        nic_dual: false,
+      },
+      equippedHardware: {
+        cpu: 'nic_dual', // wrong slot
+        nic: 'nic_dual', // unowned
+        cooling: 'non_existent_mod', // invalid ID
+        decryptor: 'cpu_overclock', // wrong slot
+      },
+    };
+    const sanitized = deserializeState(tamperedRaw);
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.equippedHardware).toEqual({
+      cpu: null,
+      nic: null,
+      cooling: null,
+      decryptor: null,
+    });
   });
 
   it('buyAllAffordableUpgrades buys cheapest-first, skips unaffordable, deducts exact cost, and is no-op when 0 affordable', () => {
@@ -314,7 +411,7 @@ describe('engine/save & Immutable Cron persistence', () => {
     expect(zeroBought).toBe(0);
     expect(useGameStore.getState().logs.length).toBe(beforeLogsLen);
 
-    // Budget: 60 (u_bash) + 350 (u_keys) + 1100 (u_syn) = 1510, plus 100 leftover = 1610 (< 6500 u_async)
+    // Budget: 60 (u_bash) + 350 (u_keys) + 1100 (u_syn) = 1510, plus 100 leftover = 1610 (< 2500 u_keylog)
     useGameStore.setState({ bytes: D(1610) });
     const boughtCount = useGameStore.getState().buyAllAffordableUpgrades();
     expect(boughtCount).toBe(3);
@@ -323,16 +420,16 @@ describe('engine/save & Immutable Cron persistence', () => {
     expect(after.upgrades.u_bash).toBe(true);
     expect(after.upgrades.u_keys).toBe(true);
     expect(after.upgrades.u_syn).toBe(true);
-    expect(after.upgrades.u_async).toBe(false);
+    expect(after.upgrades.u_keylog).toBe(false);
     expect(after.bytes.eq(D(100))).toBe(true);
     expect(after.logs[after.logs.length - 1].text).toContain('Batch compiled 3 exploits');
 
-    // Buying 1 upgrade logs single compile and deducts exact cost
-    useGameStore.setState({ bytes: D(6500) });
+    // Buying 1 upgrade (u_keylog at 2500) logs single compile and deducts exact cost
+    useGameStore.setState({ bytes: D(2500) });
     const singleBought = useGameStore.getState().buyAllAffordableUpgrades();
     expect(singleBought).toBe(1);
     const afterSingle = useGameStore.getState();
-    expect(afterSingle.upgrades.u_async).toBe(true);
+    expect(afterSingle.upgrades.u_keylog).toBe(true);
     expect(afterSingle.bytes.eq(D(0))).toBe(true);
   });
 
@@ -356,7 +453,7 @@ describe('engine/save & Immutable Cron persistence', () => {
 
     // 3. injectPayload entering Redline boosts BPS -> raises maxBps
     useGameStore.setState({ heat: 69, unlockedAct: 2 });
-    const res = useGameStore.getState().injectPayload();
+    const res = useGameStore.getState().injectPayload(0.99);
     expect(res.triggeredRedline).toBe(true);
     const afterRedlineMax = useGameStore.getState().stats.maxBps;
     expect(afterRedlineMax.gt(afterBatchMax)).toBe(true);
@@ -444,5 +541,7 @@ describe('engine/save & Immutable Cron persistence', () => {
     expect(after.cronTimers).toBe(before.cronTimers);
     expect(after.achievementToasts).toBe(before.achievementToasts);
     expect(after.contracts).toBe(before.contracts);
+    expect(after.unlockedHardware).toBe(before.unlockedHardware);
+    expect(after.equippedHardware).toBe(before.equippedHardware);
   });
 });

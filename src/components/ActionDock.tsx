@@ -9,6 +9,7 @@ import {
   getCritChance,
   getCritMultiplier,
   getHeatParams,
+  getTotalMasteryStars,
   isRedlineActive,
 } from '../engine/math';
 import { formatBytes } from '../engine/decimal';
@@ -42,6 +43,9 @@ export function ActionDock() {
     comboTimerSec,
     breachStreak,
     activeTargetId,
+    equippedHardware,
+    siphonHeat,
+    masteryStars,
     injectPayload,
     flushLogs,
     setBreachOpen,
@@ -67,6 +71,9 @@ export function ActionDock() {
       comboTimerSec: s.comboTimerSec,
       breachStreak: s.breachStreak,
       activeTargetId: s.activeTargetId,
+      equippedHardware: s.equippedHardware,
+      siphonHeat: s.equippedHardware.cooling === 'cool_siphon' ? Math.round(s.heat) : 0,
+      masteryStars: getTotalMasteryStars(s.targets),
       injectPayload: s.injectPayload,
       flushLogs: s.flushLogs,
       setBreachOpen: s.setBreachOpen,
@@ -96,6 +103,9 @@ export function ActionDock() {
       breachSurgeActive,
       signalOverclockActive,
       redlineActive,
+      equippedHardware,
+      siphonHeat,
+      masteryStars,
     });
     const hp = getHeatParams({
       heat,
@@ -109,14 +119,15 @@ export function ActionDock() {
         k_stealth: kernelNodes.k_stealth,
         k_overclk: kernelNodes.k_overclk,
       },
+      equippedHardware,
     });
-    const cMult = getComboMultiplier(comboCount);
+    const cMult = getComboMultiplier(comboCount, upgrades);
     return {
       clickPower: prod.clickPower,
       effectiveClickPower: prod.clickPower.mul(cMult),
       comboMult: cMult,
-      critChance: getCritChance({ factions }),
-      critMult: getCritMultiplier(activeTargetId),
+      critChance: getCritChance({ factions, upgrades, equippedHardware }),
+      critMult: getCritMultiplier(activeTargetId, equippedHardware),
       redlineMin: hp.redlineMin,
       redlineMax: hp.redlineMax,
       redlineBonus: hp.redlineBonus,
@@ -137,6 +148,9 @@ export function ActionDock() {
     heat,
     comboCount,
     activeTargetId,
+    equippedHardware,
+    siphonHeat,
+    masteryStars,
   ]);
 
   // Local high-frequency floating numbers (never stored in Zustand)

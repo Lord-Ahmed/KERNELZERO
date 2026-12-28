@@ -8,7 +8,7 @@ import {
   formatNumber,
   formatRate,
 } from '../engine/decimal';
-import { computeProductionBreakdown } from '../engine/math';
+import { computeProductionBreakdown, getTotalMasteryStars } from '../engine/math';
 import { ModalDialog } from './ModalDialog';
 
 function formatMult(val: number): string {
@@ -32,6 +32,8 @@ function TelemetryContent() {
       comboCount: s.comboCount,
       activeTargetId: s.activeTargetId,
       breachStreak: s.breachStreak,
+      equippedHardware: s.equippedHardware,
+      masteryStars: getTotalMasteryStars(s.targets),
       prestigeCount: s.prestigeCount,
       runBytes: s.runBytes,
       lifetimeBytes: s.lifetimeBytes,
@@ -55,6 +57,8 @@ function TelemetryContent() {
         signalOverclockSec: slice.signalOverclockSec,
         comboCount: slice.comboCount,
         activeTargetId: slice.activeTargetId,
+        equippedHardware: slice.equippedHardware,
+        masteryStars: slice.masteryStars,
       }),
     [
       slice.generators,
@@ -70,6 +74,8 @@ function TelemetryContent() {
       slice.signalOverclockSec,
       slice.comboCount,
       slice.activeTargetId,
+      slice.equippedHardware,
+      slice.masteryStars,
     ],
   );
 
@@ -173,7 +179,7 @@ function TelemetryContent() {
     {
       label: 'Keystroke Combo',
       value: formatMult(breakdown.comboMult),
-      detail: `${breakdown.comboCount}/10 stacks`,
+      detail: `${breakdown.comboCount}/10 stacks (+${Math.round(breakdown.comboStepBonus * 100)}%/stack)`,
       tone: breakdown.comboCount > 0 ? 'cyan' : 'muted',
     },
     {
@@ -181,6 +187,27 @@ function TelemetryContent() {
       value: `×${breakdown.critMult.toFixed(1)}`,
       detail: `${Math.round(breakdown.critChance * 100)}% chance · +0% Heat`,
       tone: 'amber',
+    },
+    {
+      label: 'Cyberdeck Hardware',
+      value: formatMult(breakdown.hardwareBpsMult),
+      detail: `Click ${formatMult(breakdown.hardwareClickMult)}`,
+      tone:
+        breakdown.hardwareBpsMult > 1 || breakdown.hardwareClickMult > 1
+          ? 'cyan'
+          : 'muted',
+    },
+    {
+      label: 'Thermal Siphon',
+      value: formatMult(breakdown.thermalSiphonMult),
+      detail: breakdown.thermalSiphonMult > 1 ? `Heat ${Math.round(slice.heat)}%` : 'Standby',
+      tone: breakdown.thermalSiphonMult > 1 ? 'amber' : 'muted',
+    },
+    {
+      label: 'Target Mastery',
+      value: formatMult(breakdown.masteryBpsMult),
+      detail: `${breakdown.masteryStars}/24 ★ (+${breakdown.masteryStars * 5}% BPS)`,
+      tone: breakdown.masteryStars > 0 ? 'amber' : 'muted',
     },
   ];
 
@@ -202,6 +229,7 @@ function TelemetryContent() {
     { label: 'Critical Hits', value: formatNumber(slice.stats.totalCrits), accent: 'text-accent-amber' },
     { label: 'Contracts Done', value: formatNumber(slice.stats.contractsCompleted), accent: 'text-accent-emerald' },
     { label: 'Breach Streak', value: `${slice.breachStreak}/5`, accent: 'text-accent-cyan' },
+    { label: 'Mastery Stars', value: `${breakdown.masteryStars}/24 ★`, accent: 'text-accent-amber' },
     { label: 'Total Breaches', value: formatNumber(slice.stats.totalBreaches), accent: 'text-accent-cyan' },
     { label: 'Perfect Breaches', value: formatNumber(slice.stats.perfectBreaches), accent: 'text-accent-cyan' },
     { label: 'Ghost Evasions', value: formatNumber(slice.stats.ghostEvasions), accent: 'text-accent-amber' },

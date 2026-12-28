@@ -72,4 +72,19 @@ describe('engine/breach', () => {
       ),
     ).toBe(true);
   });
+
+  it('applies optional bonusTimerSec (clamped >= 0) for Matrix Solver FPGA', () => {
+    const p4Default = generateBreachPuzzle(4, 1, 1);
+    const p5Default = generateBreachPuzzle(5, 1, 1);
+    expect(p4Default.timerSec).toBe(20);
+    expect(p5Default.timerSec).toBe(25);
+
+    const p4Bonus = generateBreachPuzzle(4, 1, 1, Math.random, 3);
+    const p5Bonus = generateBreachPuzzle(5, 1, 1, Math.random, 3);
+    expect(p4Bonus.timerSec).toBe(23);
+    expect(p5Bonus.timerSec).toBe(28);
+
+    const p4Neg = generateBreachPuzzle(4, 1, 1, Math.random, -5);
+    expect(p4Neg.timerSec).toBe(20);
+  });
 });

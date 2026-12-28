@@ -5,6 +5,7 @@ import { TARGETS } from './data/targets';
 import { CRON_TIERS, SHARD_SHOP_ITEMS } from './data/shardShop';
 import { KERNEL_NODES } from './data/kernelTree';
 import { ACHIEVEMENTS } from './data/achievements';
+import { HARDWARE_MODULES, HARDWARE_SLOTS } from './data/hardware';
 import { generateInitialContracts } from './data/contracts';
 import type {
   AchievementId,
@@ -12,6 +13,8 @@ import type {
   GameState,
   GeneratorId,
   GeneratorState,
+  HardwareModuleId,
+  HardwareSlot,
   KernelNodeId,
   ShardItemId,
   TargetId,
@@ -74,6 +77,20 @@ export function createEmptyAchievements(): Record<AchievementId, boolean> {
   >;
 }
 
+export function createEmptyUnlockedHardware(): Record<HardwareModuleId, boolean> {
+  return Object.fromEntries(HARDWARE_MODULES.map((m) => [m.id, false])) as Record<
+    HardwareModuleId,
+    boolean
+  >;
+}
+
+export function createEmptyEquippedHardware(): Record<HardwareSlot, HardwareModuleId | null> {
+  return Object.fromEntries(HARDWARE_SLOTS.map((slot) => [slot, null])) as Record<
+    HardwareSlot,
+    HardwareModuleId | null
+  >;
+}
+
 export function createInitialState(now = Date.now()): GameState {
   const ts = formatLogTimestamp(new Date(now));
   const base: GameState = {
@@ -102,6 +119,9 @@ export function createInitialState(now = Date.now()): GameState {
     factions: [],
     kernelNodes: createEmptyKernelNodes(),
     achievements: createEmptyAchievements(),
+
+    unlockedHardware: createEmptyUnlockedHardware(),
+    equippedHardware: createEmptyEquippedHardware(),
 
     heat: 0,
     isThrottled: false,

@@ -14,18 +14,31 @@ export type UpgradeId =
   | 'u_bash'
   | 'u_keys'
   | 'u_syn'
+  | 'u_keylog'
   | 'u_async'
   | 'u_dpi'
+  | 'u_combo_pipe'
   | 'u_bof'
+  | 'u_macro_2'
   | 'u_mirai'
+  | 'u_scanner_2'
   | 'u_poly'
   | 'u_sym'
+  | 'u_sniffer_2'
   | 'u_ring0'
+  | 'u_botnet_2'
   | 'u_onion'
   | 'u_chain'
+  | 'u_fuzzer_2'
   | 'u_shor'
+  | 'u_proxy_2'
   | 'u_bgp'
-  | 'u_weights';
+  | 'u_weights'
+  | 'u_hyperbus'
+  | 'u_quantum_2'
+  | 'u_exascale'
+  | 'u_aicore_2'
+  | 'u_rootzero';
 
 export type TargetId =
   | 'home_router'
@@ -47,6 +60,24 @@ export type ShardItemId =
   | 'cron_3'
   | 'deriv_link'
   | 'cron_4';
+
+export type HardwareSlot = 'cpu' | 'nic' | 'cooling' | 'decryptor';
+
+export type HardwareModuleId =
+  | 'cpu_overclock'
+  | 'cpu_threadripper'
+  | 'cpu_neural'
+  | 'nic_dual'
+  | 'nic_ghost'
+  | 'nic_harvester'
+  | 'cool_vapor'
+  | 'cool_redline'
+  | 'cool_siphon'
+  | 'dec_matrix'
+  | 'dec_rootkit'
+  | 'dec_chronos';
+
+export type MasteryRank = 0 | 1 | 2 | 3;
 
 export type CronTier = 'cron_1' | 'cron_2' | 'cron_3' | 'cron_4';
 
@@ -86,7 +117,19 @@ export type AchievementId =
   | 'faction_join'
   | 'cron_auto'
   | 'first_wipe'
-  | 'singularity';
+  | 'singularity'
+  | 'crit_10'
+  | 'crit_100'
+  | 'contracts_5'
+  | 'contracts_25'
+  | 'streak_5'
+  | 'mastery_3'
+  | 'mastery_12'
+  | 'hardware_1'
+  | 'hardware_4'
+  | 'research_all'
+  | 'bytes_1pb'
+  | 'root_100';
 
 export type BuyMode = '1' | '10' | '25' | 'NEXT' | 'MAX';
 export type TabId = 'nodes' | 'research' | 'ops' | 'network' | 'darknet' | 'kernel';
@@ -220,6 +263,9 @@ export interface GameState {
   kernelNodes: Record<KernelNodeId, boolean>;
   achievements: Record<AchievementId, boolean>;
 
+  unlockedHardware: Record<HardwareModuleId, boolean>;
+  equippedHardware: Record<HardwareSlot, HardwareModuleId | null>;
+
   heat: number;
   isThrottled: boolean;
   throttleRemainingSec: number;
@@ -301,12 +347,19 @@ export interface ProductionBreakdown {
   comboMult: number;
   critChance: number;
   critMult: number;
+  hardwareBpsMult: number;
+  hardwareClickMult: number;
+  thermalSiphonMult: number;
+  masteryStars: number;
+  masteryBpsMult: number;
+  comboStepBonus: number;
 }
 
 export interface RedlineBonusSlice {
   factions: readonly FactionId[];
   shardItems: Pick<Record<ShardItemId, boolean>, 'proxy_2'>;
   kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_overclk'>;
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>;
 }
 
 export interface HeatStateSlice extends RedlineBonusSlice {
@@ -314,6 +367,7 @@ export interface HeatStateSlice extends RedlineBonusSlice {
   isThrottled: boolean;
   shardItems: Pick<Record<ShardItemId, boolean>, 'proxy_1' | 'proxy_2'>;
   kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_stealth' | 'k_overclk'>;
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>;
 }
 
 export interface ProductionInput {
@@ -328,6 +382,9 @@ export interface ProductionInput {
   breachSurgeActive: boolean;
   signalOverclockActive: boolean;
   redlineActive: boolean;
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>;
+  siphonHeat?: number;
+  masteryStars?: number;
 }
 
 export interface ProductionBreakdownInput {
@@ -344,6 +401,9 @@ export interface ProductionBreakdownInput {
   heat: number;
   comboCount?: number;
   activeTargetId?: TargetId;
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>;
+  masteryStars?: number;
+  targets?: Record<TargetId, TargetState>;
 }
 
 export interface HeatParams {

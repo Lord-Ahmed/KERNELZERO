@@ -2,10 +2,13 @@ import { D, Decimal, bulkCost, maxBuy, singleCost, softcap } from './decimal';
 import { GENERATORS, GENERATOR_MAP, MILESTONES } from './data/generators';
 import { UPGRADES } from './data/upgrades';
 import {
+  MASTERY_THRESHOLDS,
   TARGETS,
   TARGET_HP_GROWTH,
   TARGET_MAP,
   TARGET_REWARD_GROWTH,
+  getTargetMasteryRank,
+  getTotalMasteryStars,
 } from './data/targets';
 import { CRON_PAIRS, CRON_TIERS } from './data/shardShop';
 import { ACHIEVEMENTS } from './data/achievements';
@@ -22,6 +25,8 @@ import type {
   GameState,
   GeneratorId,
   GeneratorState,
+  HardwareModuleId,
+  HardwareSlot,
   HeatParams,
   HeatStateSlice,
   KernelNodeId,
@@ -34,7 +39,14 @@ import type {
   ShardItemId,
   TargetId,
   TargetState,
+  UpgradeId,
 } from './types';
+
+export { MASTERY_THRESHOLDS, getTargetMasteryRank, getTotalMasteryStars };
+
+export function getMasteryBpsMultiplier(totalStars: number): number {
+  return 1 + Math.max(0, totalStars) * 0.05;
+}
 
 export const ROOT_THRESHOLD = 2.5e7;
 export const ROOT_BASE_FACTOR = 5;
@@ -57,17 +69,40 @@ export const BASE_CRIT_CHANCE = 0.08;
 export const REDLINE_FACTION_CRIT_BONUS = 0.07;
 export const BASE_CRIT_MULT = 3.0;
 
-export function getComboMultiplier(comboCount: number): number {
-  return 1 + Math.min(COMBO_MAX, Math.max(0, comboCount)) * COMBO_STEP_BONUS;
+export function getComboStepBonus(upgrades?: Record<UpgradeId, boolean>): number {
+  return COMBO_STEP_BONUS + (upgrades?.u_combo_pipe ? 0.03 : 0);
 }
 
-export function getCritChance(state: { factions: readonly FactionId[] }): number {
-  return BASE_CRIT_CHANCE + (hasFaction(state, 'red_line') ? REDLINE_FACTION_CRIT_BONUS : 0);
+export function getComboMultiplier(
+  comboCount: number,
+  upgrades?: Record<UpgradeId, boolean>,
+): number {
+  return 1 + Math.min(COMBO_MAX, Math.max(0, comboCount)) * getComboStepBonus(upgrades);
 }
 
-export function getCritMultiplier(activeTargetId: TargetId): number {
+export function getCritChance(state: {
+  factions: readonly FactionId[];
+  upgrades?: Record<UpgradeId, boolean>;
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>;
+}): number {
+  return (
+    BASE_CRIT_CHANCE +
+    (hasFaction(state, 'red_line') ? REDLINE_FACTION_CRIT_BONUS : 0) +
+    (state.upgrades?.u_keylog ? 0.03 : 0) +
+    (state.equippedHardware?.cpu === 'cpu_overclock' ? 0.05 : 0)
+  );
+}
+
+export function getCritMultiplier(
+  activeTargetId: TargetId,
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>,
+): number {
   const mod = TARGET_MAP[activeTargetId].iceMod;
-  return BASE_CRIT_MULT + (mod.kind === 'crit_mult' ? mod.bonus : 0);
+  return (
+    BASE_CRIT_MULT +
+    (mod.kind === 'crit_mult' ? mod.bonus : 0) +
+    (equippedHardware?.cpu === 'cpu_neural' ? 0.5 : 0)
+  );
 }
 
 export function getBreachShardIceMultiplier(activeTargetId: TargetId): number {
@@ -75,9 +110,14 @@ export function getBreachShardIceMultiplier(activeTargetId: TargetId): number {
   return mod.kind === 'breach_shards' ? mod.mult : 1;
 }
 
-export function getOverclockDurationIceMultiplier(activeTargetId: TargetId): number {
+export function getOverclockDurationIceMultiplier(
+  activeTargetId: TargetId,
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>,
+): number {
   const mod = TARGET_MAP[activeTargetId].iceMod;
-  return mod.kind === 'overclock_dur' ? mod.mult : 1;
+  const iceMult = mod.kind === 'overclock_dur' ? mod.mult : 1;
+  const hwMult = equippedHardware?.nic === 'nic_harvester' ? 1.35 : 1;
+  return iceMult * hwMult;
 }
 
 export function computeTargetDamageForHit(
@@ -85,6 +125,7 @@ export function computeTargetDamageForHit(
   rawDamage: Decimal,
   isClick: boolean,
   isInRedline: boolean,
+  equippedHardware?: Record<HardwareSlot, HardwareModuleId | null>,
 ): Decimal {
   const mod = TARGET_MAP[activeTargetId].iceMod;
   let mult = 1;
@@ -93,6 +134,9 @@ export function computeTargetDamageForHit(
   }
   if (isInRedline && mod.kind === 'redline_dmg') {
     mult *= mod.mult;
+  }
+  if (equippedHardware?.nic === 'nic_dual') {
+    mult *= 1.25;
   }
   return mult === 1 ? rawDamage : rawDamage.mul(mult);
 }
@@ -192,21 +236,26 @@ export function getRedlineBonus(state: RedlineBonusSlice): number {
   if (state.shardItems.proxy_2) redlineBonus += 0.15;
   if (state.kernelNodes.k_overclk) redlineBonus += 0.35;
   if (hasFaction(state, 'red_line')) redlineBonus += 0.25;
-  return Math.min(1.25, redlineBonus);
+  const hasCoolRedline = state.equippedHardware?.cooling === 'cool_redline';
+  if (hasCoolRedline) redlineBonus += 0.2;
+  return Math.min(hasCoolRedline ? 1.45 : 1.25, redlineBonus);
 }
 
 export function getHeatParams(state: HeatStateSlice): HeatParams {
   const redlineMin = hasFaction(state, 'red_line') ? 60 : 70;
-  const redlineMax = hasFaction(state, 'red_line') ? 96 : 95;
+  const hasCoolRedline = state.equippedHardware?.cooling === 'cool_redline';
+  const redlineMax = (hasFaction(state, 'red_line') ? 96 : 95) + (hasCoolRedline ? 2 : 0);
 
   let gainMult = 1;
   if (state.shardItems.proxy_1) gainMult *= 0.85;
   if (state.shardItems.proxy_2) gainMult *= 0.8;
   if (hasFaction(state, 'ghost_net')) gainMult *= 0.6;
   if (state.kernelNodes.k_stealth) gainMult *= 0.7;
+  if (state.equippedHardware?.nic === 'nic_ghost') gainMult *= 0.75;
 
   let coolPerSec = HEAT_COOL_BASE;
   if (state.shardItems.proxy_1) coolPerSec += 2.0;
+  if (state.equippedHardware?.cooling === 'cool_vapor') coolPerSec += 4.0;
   if (state.kernelNodes.k_stealth) coolPerSec *= 1.5;
 
   const redlineBonus = getRedlineBonus(state);
@@ -275,8 +324,11 @@ export function getFluxParams(state: GameState): {
   let ratePerHourSec = 1200; // 20 min per hour offline
   if (hasFaction(state, 'ghost_net')) ratePerHourSec *= 1.3;
   if (state.kernelNodes.k_offline) ratePerHourSec *= 1.5;
+  if (state.equippedHardware?.decryptor === 'dec_chronos') ratePerHourSec *= 1.3;
 
-  const maxBankSec = state.kernelNodes.k_offline ? 8 * 3600 : 4 * 3600;
+  const maxBankSec =
+    (state.kernelNodes.k_offline ? 8 * 3600 : 4 * 3600) +
+    (state.equippedHardware?.decryptor === 'dec_chronos' ? 2 * 3600 : 0);
   return { ratePerHourSec, maxBankSec };
 }
 
@@ -314,11 +366,18 @@ export function getTargetRewardForCount(
   targetId: TargetId,
   breachCount: number,
   hasExploit: boolean,
+  hasDecRootkit = false,
 ): number {
   const def = TARGET_MAP[targetId];
   const iceShardMult = def.iceMod.kind === 'target_shards' ? def.iceMod.mult : 1;
+  const masteryShardMult = 1 + getTargetMasteryRank(breachCount) * 0.1;
+  const decRootkitMult = hasDecRootkit ? 1.25 : 1;
   const raw = Math.round(
-    def.baseReward * Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)) * iceShardMult,
+    def.baseReward *
+      Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)) *
+      iceShardMult *
+      masteryShardMult *
+      decRootkitMult,
   );
   return raw * (hasExploit ? 2 : 1);
 }
@@ -328,7 +387,12 @@ export function getTargetReward(
   targetId: TargetId,
   breachCount: number,
 ): number {
-  return getTargetRewardForCount(targetId, breachCount, state.kernelNodes.k_exploit);
+  return getTargetRewardForCount(
+    targetId,
+    breachCount,
+    state.kernelNodes.k_exploit,
+    state.equippedHardware.decryptor === 'dec_rootkit',
+  );
 }
 
 export function computeProductionFromInput(input: ProductionInput): ProductionSnapshot {
@@ -369,14 +433,25 @@ export function computeProductionFromInput(input: ProductionInput): ProductionSn
   const factionPassiveMult = hasFaction(input, 'ghost_net') ? 1.4 : 1;
   const factionClickMult = hasFaction(input, 'red_line') ? 2 : 1;
   const throttleMult = input.isThrottled ? 0.5 : 1;
+  const hardwareBpsMult = input.equippedHardware?.cpu === 'cpu_threadripper' ? 1.45 : 1;
+  const hardwareClickMult = input.equippedHardware?.cpu === 'cpu_overclock' ? 1.35 : 1;
+  const thermalSiphonMult =
+    input.equippedHardware?.cooling === 'cool_siphon'
+      ? 1 + Math.min(100, Math.max(0, input.siphonHeat ?? 0)) * 0.004
+      : 1;
+  const masteryStars = Math.max(0, input.masteryStars ?? 0);
+  const masteryBpsMult = getMasteryBpsMultiplier(masteryStars);
 
   const baseGlobalBpsMult = allBpsUpgrades
     .mul(sharedGlobalMult)
-    .mul(factionPassiveMult);
+    .mul(factionPassiveMult)
+    .mul(hardwareBpsMult)
+    .mul(masteryBpsMult);
 
   const effectiveGlobalBpsMult = baseGlobalBpsMult
     .mul(redlineMult)
-    .mul(throttleMult);
+    .mul(throttleMult)
+    .mul(thermalSiphonMult);
 
   const perGenerator = {} as Record<GeneratorId, Decimal>;
   const unitBps = {} as Record<GeneratorId, Decimal>;
@@ -426,9 +501,12 @@ export function computeProductionFromInput(input: ProductionInput): ProductionSn
     }
   }
 
-  // clickPower = (1 * clickUpgradesMult * factionClickMult * globalMult) + (0.025 * currentPassiveBps)
-  const flatClick = clickUpgrades.mul(factionClickMult).mul(sharedGlobalMult);
-  const clickPower = flatClick.add(totalBps.mul(0.025));
+  // clickPower = ((1 * clickUpgradesMult * factionClickMult * globalMult) + (0.025 * currentPassiveBps)) * hardwareClickMult
+  const flatClick = clickUpgrades
+    .mul(factionClickMult)
+    .mul(sharedGlobalMult)
+    .mul(hardwareClickMult);
+  const clickPower = flatClick.add(totalBps.mul(0.025).mul(hardwareClickMult));
 
   return {
     totalBps,
@@ -455,6 +533,9 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     breachSurgeActive: state.breachSurgeSec > 0,
     signalOverclockActive: state.signalOverclockSec > 0,
     redlineActive: getHeatParams(state).isInRedline,
+    equippedHardware: state.equippedHardware,
+    siphonHeat: state.heat,
+    masteryStars: getTotalMasteryStars(state.targets),
   });
 }
 
@@ -502,14 +583,28 @@ export function computeProductionBreakdown(state: ProductionBreakdownInput): Pro
   const factionClickMult = hasFaction(state, 'red_line') ? 2 : 1;
   const throttleActive = state.isThrottled;
   const throttleMult = throttleActive ? 0.5 : 1;
+  const hardwareBpsMult = state.equippedHardware?.cpu === 'cpu_threadripper' ? 1.45 : 1;
+  const hardwareClickMult = state.equippedHardware?.cpu === 'cpu_overclock' ? 1.35 : 1;
+  const thermalSiphonMult =
+    state.equippedHardware?.cooling === 'cool_siphon'
+      ? 1 + Math.min(100, Math.max(0, state.heat)) * 0.004
+      : 1;
+  const masteryStars = Math.max(
+    0,
+    state.masteryStars ?? (state.targets ? getTotalMasteryStars(state.targets) : 0),
+  );
+  const masteryBpsMult = getMasteryBpsMultiplier(masteryStars);
 
   const baseGlobalBpsMult = allBpsResearchMult
     .mul(sharedGlobalMult)
-    .mul(factionPassiveMult);
+    .mul(factionPassiveMult)
+    .mul(hardwareBpsMult)
+    .mul(masteryBpsMult);
 
   const effectiveGlobalBpsMult = baseGlobalBpsMult
     .mul(redlineMult)
-    .mul(throttleMult);
+    .mul(throttleMult)
+    .mul(thermalSiphonMult);
 
   let rawBaseBps = Decimal.dZero;
   let afterMilestoneBps = Decimal.dZero;
@@ -552,11 +647,15 @@ export function computeProductionBreakdown(state: ProductionBreakdownInput): Pro
     ? afterGenUpgradeBps.div(afterSynergyBps)
     : Decimal.dOne;
 
-  const flatClickPower = clickResearchMult.mul(factionClickMult).mul(sharedGlobalMult);
-  const bpsClickSynergy = totalBps.mul(0.025);
+  const flatClickPower = clickResearchMult
+    .mul(factionClickMult)
+    .mul(sharedGlobalMult)
+    .mul(hardwareClickMult);
+  const bpsClickSynergy = totalBps.mul(0.025).mul(hardwareClickMult);
   const clickPower = flatClickPower.add(bpsClickSynergy);
   const comboCount = Math.min(COMBO_MAX, Math.max(0, state.comboCount ?? 0));
   const activeTargetId = state.activeTargetId ?? 'home_router';
+  const comboStepBonus = getComboStepBonus(state.upgrades);
 
   return {
     rawBaseBps,
@@ -589,9 +688,15 @@ export function computeProductionBreakdown(state: ProductionBreakdownInput): Pro
     bpsClickSynergy,
     clickPower,
     comboCount,
-    comboMult: getComboMultiplier(comboCount),
+    comboMult: getComboMultiplier(comboCount, state.upgrades),
     critChance: getCritChance(state),
-    critMult: getCritMultiplier(activeTargetId),
+    critMult: getCritMultiplier(activeTargetId, state.equippedHardware),
+    hardwareBpsMult,
+    hardwareClickMult,
+    thermalSiphonMult,
+    masteryStars,
+    masteryBpsMult,
+    comboStepBonus,
   };
 }
 
@@ -893,6 +998,8 @@ export function cloneGameState(state: GameState): GameState {
     factions: [...state.factions],
     kernelNodes: { ...state.kernelNodes },
     achievements: { ...state.achievements },
+    unlockedHardware: { ...state.unlockedHardware },
+    equippedHardware: { ...state.equippedHardware },
     activeSignal: state.activeSignal ? { ...state.activeSignal } : null,
     contracts: state.contracts.map((c) => ({
       ...c,
@@ -1004,6 +1111,7 @@ export function simulateOfflineProgress(
         earned,
         false,
         heatParams.isInRedline,
+        nextState.equippedHardware,
       );
       const dmgRes = applyTargetDamage(nextState, hitDmg);
       shardsGained += dmgRes.shardsGained;

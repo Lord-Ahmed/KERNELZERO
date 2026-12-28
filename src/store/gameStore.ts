@@ -18,6 +18,7 @@ import { CRON_TIERS, SHARD_ITEM_MAP } from '../engine/data/shardShop';
 import { KERNEL_NODE_MAP, isKernelNodeUnlocked } from '../engine/data/kernelTree';
 import { FACTION_MAP } from '../engine/data/factions';
 import { ACHIEVEMENTS } from '../engine/data/achievements';
+import { HARDWARE_MAP } from '../engine/data/hardware';
 import {
   CONTRACT_REROLL_COOLDOWN_SEC,
   type ContractProgressEvent,
@@ -66,6 +67,7 @@ import type {
   FactionId,
   GameState,
   GeneratorId,
+  HardwareModuleId,
   KernelNodeId,
   LogLevel,
   OfflineReport,
@@ -228,6 +230,8 @@ export interface GameStore extends GameState {
   buyAllAffordableUpgrades: () => number;
   selectTarget: (id: TargetId) => boolean;
   buyShardItem: (id: ShardItemId) => boolean;
+  buyHardware: (id: HardwareModuleId) => boolean;
+  equipHardware: (id: HardwareModuleId) => boolean;
   toggleCron: (tier: CronTier) => void;
   selectFaction: (id: FactionId) => boolean;
   buyKernelNode: (id: KernelNodeId) => boolean;
@@ -278,6 +282,8 @@ function extractGameState(s: GameStore): GameState {
     factions: s.factions,
     kernelNodes: s.kernelNodes,
     achievements: s.achievements,
+    unlockedHardware: s.unlockedHardware,
+    equippedHardware: s.equippedHardware,
     heat: s.heat,
     isThrottled: s.isThrottled,
     throttleRemainingSec: s.throttleRemainingSec,
@@ -495,6 +501,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         earned,
         false,
         heatParams.isInRedline,
+        s.equippedHardware,
       );
       const dmgRes = applyTargetDamage(s, hitDamage);
       tickBreachedCount = dmgRes.breachedCount;
@@ -623,8 +630,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const prod = computeProduction(s);
     const isCrit = (critRoll ?? Math.random()) < getCritChance(s);
-    const comboMult = getComboMultiplier(s.comboCount);
-    const critMult = isCrit ? getCritMultiplier(s.activeTargetId) : 1;
+    const comboMult = getComboMultiplier(s.comboCount, s.upgrades);
+    const critMult = isCrit
+      ? getCritMultiplier(s.activeTargetId, s.equippedHardware)
+      : 1;
     const gained = prod.clickPower.mul(comboMult).mul(critMult);
 
     s.bytes = s.bytes.add(gained);
@@ -643,6 +652,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         gained,
         true,
         isRedlineActive(s),
+        s.equippedHardware,
       );
       const dmgRes = applyTargetDamage(s, hitDamage);
       breachedCount = dmgRes.breachedCount;
@@ -1152,7 +1162,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message = `+${reward} 0x Shards`;
       appendLogInPlace(s, `[ZERO-DAY DROP] Recovered ${message}!`, 'cyan');
     } else {
-      const ocDur = 20 * getOverclockDurationIceMultiplier(s.activeTargetId);
+      const ocDur =
+        20 * getOverclockDurationIceMultiplier(s.activeTargetId, s.equippedHardware);
       s.signalOverclockSec = Math.max(s.signalOverclockSec, ocDur);
       const durLabel = Number.isInteger(ocDur) ? `${ocDur}s` : `${ocDur.toFixed(1)}s`;
       message = `${durLabel} ×2.5 Overclock`;
@@ -1169,6 +1180,69 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set({ ...s, achievementToasts: nextToasts });
     return message;
+  },
+
+  buyHardware: (id) => {
+    const current = get();
+    if (current.unlockedHardware[id]) return false;
+    const def = HARDWARE_MAP[id];
+    if (!def || current.shards < def.cost) return false;
+
+    const s = extractGameState(current);
+    s.shards -= def.cost;
+    s.unlockedHardware = { ...s.unlockedHardware, [id]: true };
+    s.equippedHardware = { ...s.equippedHardware };
+
+    const currentEquippedId = s.equippedHardware[def.slot];
+    const currentEquippedDef = currentEquippedId ? HARDWARE_MAP[currentEquippedId] : undefined;
+    const autoEquipped =
+      currentEquippedId === null || !currentEquippedDef || def.cost > currentEquippedDef.cost;
+    if (autoEquipped) {
+      s.equippedHardware[def.slot] = id;
+    }
+
+    appendLogInPlace(
+      s,
+      `[HARDWARE] Unlocked ${def.label} (-${def.cost} 0x)${autoEquipped ? ' & equipped' : ''}.`,
+      'cyan',
+    );
+    synth.playBuy();
+    hapticsAdapter.success();
+
+    const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
+
+    set({ ...s, achievementToasts: nextToasts });
+    return true;
+  },
+
+  equipHardware: (id) => {
+    const current = get();
+    const def = HARDWARE_MAP[id];
+    if (!def || !current.unlockedHardware[id]) return false;
+    if (current.equippedHardware[def.slot] === id) return false;
+
+    const s = extractGameState(current);
+    s.equippedHardware = { ...s.equippedHardware, [def.slot]: id };
+    appendLogInPlace(
+      s,
+      `[HARDWARE] Equipped ${def.label} in ${def.slot.toUpperCase()} slot.`,
+      'cyan',
+    );
+    synth.playClick(30);
+    hapticsAdapter.tap();
+
+    const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
+
+    set({ ...s, achievementToasts: nextToasts });
+    return true;
   },
 
   claimContract: (id) => {
@@ -1274,7 +1348,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     if (hasD2) {
-      const surgeDur = 30 * getOverclockDurationIceMultiplier(s.activeTargetId);
+      const surgeDur =
+        30 * getOverclockDurationIceMultiplier(s.activeTargetId, s.equippedHardware);
       s.breachSurgeSec = Math.max(s.breachSurgeSec, surgeDur);
       surgeTriggered = true;
     }
@@ -1292,8 +1367,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const streakMult = 1 + current.breachStreak * 0.1;
     const breachIceMult = getBreachShardIceMultiplier(s.activeTargetId);
+    const decMatrixMult = s.equippedHardware.decryptor === 'dec_matrix' ? 1.2 : 1;
     if (totalShards > 0) {
-      totalShards = Math.round(totalShards * streakMult * breachIceMult);
+      totalShards = Math.round(totalShards * streakMult * breachIceMult * decMatrixMult);
       s.shards += totalShards;
       s.totalEarnedShards += totalShards;
     }
@@ -1315,9 +1391,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
         s.breachStreak = current.breachStreak;
       }
       s.breachCooldownSec = getBreachCooldownDuration(s);
-      const surgeSecLabel = Math.round(
-        30 * getOverclockDurationIceMultiplier(s.activeTargetId) * 10,
-      ) / 10;
+      const surgeSecLabel =
+        Math.round(
+          30 * getOverclockDurationIceMultiplier(s.activeTargetId, s.equippedHardware) * 10,
+        ) / 10;
       appendLogInPlace(
         s,
         `[BREACH OK] ${solvedCount}/3 daemons uploaded (+${totalShards} 0x${bytesGained.gt(0) ? `, +${formatBytes(bytesGained)}` : ''}${surgeTriggered ? `, ${surgeSecLabel}s ×2 BPS` : ''}${s.breachStreak > 0 ? `, Streak ${s.breachStreak}/5` : ''}).`,

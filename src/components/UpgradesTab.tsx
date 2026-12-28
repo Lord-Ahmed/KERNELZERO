@@ -1,11 +1,33 @@
 import { useMemo, useState } from 'react';
 import { Check, Eye, EyeOff, Terminal, Zap } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
-import { UPGRADES } from '../engine/data/upgrades';
+import { UPGRADES, type UpgradeDef } from '../engine/data/upgrades';
 import { D, formatBytes } from '../engine/decimal';
+
+type UpgradeFilter = 'ALL' | 'NODES' | 'GLOBAL' | 'ACTIVE';
+
+const FILTERS: readonly UpgradeFilter[] = ['ALL', 'NODES', 'GLOBAL', 'ACTIVE'];
+
+function matchesFilter(u: UpgradeDef, filter: UpgradeFilter): boolean {
+  switch (filter) {
+    case 'ALL':
+      return true;
+    case 'NODES':
+      return u.effect.kind === 'generator';
+    case 'GLOBAL':
+      return u.effect.kind === 'all_bps';
+    case 'ACTIVE':
+      return (
+        u.effect.kind === 'click' ||
+        u.effect.kind === 'crit_chance' ||
+        u.effect.kind === 'combo_step'
+      );
+  }
+}
 
 export function UpgradesTab() {
   const [hideCompiled, setHideCompiled] = useState(false);
+  const [filter, setFilter] = useState<UpgradeFilter>('ALL');
 
   const bytes = useGameStore((s) => s.bytes);
   const upgrades = useGameStore((s) => s.upgrades);
@@ -17,7 +39,7 @@ export function UpgradesTab() {
     [upgrades],
   );
 
-  // Sequential ascending-cost simulation matching buyAllAffordableUpgrades()
+  // Sequential ascending-cost simulation across ALL upgrades matching buyAllAffordableUpgrades()
   const { affordableCount, totalCost } = useMemo(() => {
     const sorted = [...UPGRADES].sort((a, b) => a.cost - b.cost);
     let remaining = bytes;
@@ -38,79 +60,125 @@ export function UpgradesTab() {
   }, [bytes, upgrades]);
 
   const visibleUpgrades = useMemo(
-    () => (hideCompiled ? UPGRADES.filter((u) => !upgrades[u.id]) : UPGRADES),
-    [hideCompiled, upgrades],
+    () =>
+      UPGRADES.filter(
+        (u) => matchesFilter(u, filter) && (!hideCompiled || !upgrades[u.id]),
+      ),
+    [filter, hideCompiled, upgrades],
   );
+
+  const allCompiled = ownedCount === UPGRADES.length;
 
   return (
     <div className="flex flex-col gap-3">
       {/* Header + Action Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border-hairline">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="font-mono text-xs font-bold tracking-widest uppercase text-accent-emerald">
-              RESEARCH // EXPLOIT COMPILER
-            </h2>
-            <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-bg-root border border-border-hairline text-text-muted">
-              {ownedCount}/{UPGRADES.length}
-            </span>
+      <div className="flex flex-col gap-2.5 pb-2 border-b border-border-hairline">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-mono text-xs font-bold tracking-widest uppercase text-accent-emerald">
+                RESEARCH // EXPLOIT COMPILER
+              </h2>
+              <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-bg-root border border-border-hairline text-text-muted">
+                {ownedCount}/{UPGRADES.length}
+              </span>
+            </div>
+            <p className="text-[11px] text-text-muted mt-0.5">
+              One-time byte subroutines that amplify nodes, active exploits, or global BPS.
+            </p>
           </div>
-          <p className="text-[11px] text-text-muted mt-0.5">
-            One-time byte subroutines that permanently amplify nodes, clicks, or global BPS.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setHideCompiled((prev) => !prev)}
+              aria-pressed={hideCompiled}
+              className={`min-h-[44px] min-w-[44px] px-3 rounded-md border font-mono text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                hideCompiled
+                  ? 'border-accent-emerald/60 bg-accent-emerald/15 text-accent-emerald'
+                  : 'border-slate-700/80 bg-bg-elevated text-text-muted hover:text-text-primary'
+              }`}
+            >
+              {hideCompiled ? (
+                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Eye className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>HIDE COMPILED</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => buyAllAffordableUpgrades()}
+              disabled={affordableCount === 0}
+              className={`min-h-[44px] min-w-[44px] px-3 rounded-md border font-mono tabular-nums text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                affordableCount > 0
+                  ? 'border-accent-emerald bg-accent-emerald/20 hover:bg-accent-emerald/30 text-emerald-100 active:scale-[0.98]'
+                  : 'border-border-hairline bg-bg-elevated text-text-muted'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {affordableCount > 0
+                  ? `COMPILE ALL (${affordableCount} · ${formatBytes(totalCost)})`
+                  : 'COMPILE ALL (0)'}
+              </span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setHideCompiled((prev) => !prev)}
-            aria-pressed={hideCompiled}
-            className={`min-h-[44px] px-3 rounded-md border font-mono text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-              hideCompiled
-                ? 'border-accent-emerald/60 bg-accent-emerald/15 text-accent-emerald'
-                : 'border-slate-700/80 bg-bg-elevated text-text-muted hover:text-text-primary'
-            }`}
-          >
-            {hideCompiled ? (
-              <EyeOff className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <Eye className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>HIDE COMPILED</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => buyAllAffordableUpgrades()}
-            disabled={affordableCount === 0}
-            className={`min-h-[44px] px-3 rounded-md border font-mono tabular-nums text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-              affordableCount > 0
-                ? 'border-accent-emerald bg-accent-emerald/20 hover:bg-accent-emerald/30 text-emerald-100 active:scale-[0.98]'
-                : 'border-border-hairline bg-bg-elevated text-text-muted'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {affordableCount > 0
-                ? `COMPILE ALL (${affordableCount} · ${formatBytes(totalCost)})`
-                : 'COMPILE ALL (0)'}
-            </span>
-          </button>
+        {/* Category Filter Bar */}
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Research category filter"
+        >
+          {FILTERS.map((cat) => {
+            const active = filter === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFilter(cat)}
+                aria-pressed={active}
+                className={`min-h-[44px] min-w-[44px] px-3 rounded-md border font-mono text-[11px] font-bold tracking-wider transition-colors cursor-pointer ${
+                  active
+                    ? 'border-accent-emerald/70 bg-accent-emerald/15 text-accent-emerald'
+                    : 'border-border-hairline bg-bg-root text-text-muted hover:text-text-primary hover:bg-bg-elevated'
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Empty state when Hide Compiled hides all */}
+      {/* Empty state when Hide Compiled hides all visible items */}
       {visibleUpgrades.length === 0 ? (
-        <div className="rounded-lg border border-accent-emerald/40 bg-bg-card p-6 flex flex-col items-center justify-center text-center gap-2">
+        <div className="rounded-lg border border-accent-emerald/40 bg-bg-card p-6 flex flex-col items-center justify-center text-center gap-2.5">
           <div className="w-10 h-10 rounded-md border border-accent-emerald/50 bg-accent-emerald/15 flex items-center justify-center text-accent-emerald">
             <Terminal className="w-5 h-5" />
           </div>
           <div className="font-mono text-xs font-bold tracking-widest uppercase text-accent-emerald">
-            ALL EXPLOITS COMPILED
+            {allCompiled || filter === 'ALL'
+              ? 'ALL EXPLOITS COMPILED'
+              : `ALL ${filter} EXPLOITS COMPILED`}
           </div>
           <p className="text-[11px] text-text-muted max-w-sm">
-            All {UPGRADES.length}/{UPGRADES.length} zero-day research subroutines are active in this run.
+            {allCompiled || filter === 'ALL'
+              ? `All ${UPGRADES.length}/${UPGRADES.length} zero-day research subroutines are active in this run.`
+              : `Every subroutine in the ${filter} category is compiled. Switch filters to inspect remaining exploits.`}
           </p>
+          {!allCompiled && filter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setFilter('ALL')}
+              className="min-h-[44px] min-w-[44px] px-3.5 rounded-md border border-accent-emerald/60 bg-accent-emerald/15 hover:bg-accent-emerald/25 text-accent-emerald font-mono text-[11px] font-bold uppercase cursor-pointer"
+            >
+              SHOW ALL CATEGORIES
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

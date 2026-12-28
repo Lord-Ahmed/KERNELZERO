@@ -18,6 +18,7 @@ export function BreachModal() {
   const breachOpen = useGameStore((s) => s.breachOpen);
   const setBreachOpen = useGameStore((s) => s.setBreachOpen);
   const hasBufferUpgrade = useGameStore((s) => s.shardItems.breach_1);
+  const hasMatrixDecryptor = useGameStore((s) => s.equippedHardware.decryptor === 'dec_matrix');
   const breachStreak = useGameStore((s) => s.breachStreak);
   const activeTargetId = useGameStore((s) => s.activeTargetId);
   const completeBreach = useGameStore((s) => s.completeBreach);
@@ -44,14 +45,20 @@ export function BreachModal() {
     const tier = getUnlockedTargetTier(s);
     const shardMult = getShardMultiplier(s);
     const bufSize: 4 | 5 = hasBufferUpgrade ? 5 : 4;
-    const generated = generateBreachPuzzle(bufSize, tier, shardMult);
+    const generated = generateBreachPuzzle(
+      bufSize,
+      tier,
+      shardMult,
+      Math.random,
+      hasMatrixDecryptor ? 3 : 0,
+    );
     setPuzzle(generated);
     setSelectedPath([]);
     setTimeLeft(generated.timerSec);
     setStarted(false);
     setOutcome(null);
     finalizedRef.current = false;
-  }, [breachOpen, hasBufferUpgrade]);
+  }, [breachOpen, hasBufferUpgrade, hasMatrixDecryptor]);
 
   const bufferCodes: HexCode[] = useMemo(() => {
     if (!puzzle) return [];
@@ -138,8 +145,8 @@ export function BreachModal() {
     >
       {puzzle && (
         <div className="flex flex-col gap-3">
-          {/* Streak & Active Target ICE Banner */}
-          {(breachStreak > 0 || activeTargetId === 'gov_db') && (
+          {/* Streak, Hardware & Active Target ICE Banner */}
+          {(breachStreak > 0 || activeTargetId === 'gov_db' || hasMatrixDecryptor) && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-bg-elevated/80 px-2.5 py-1.5 font-mono tabular-nums text-[10px]">
               {breachStreak > 0 ? (
                 <span className="font-bold text-accent-amber">
@@ -148,11 +155,18 @@ export function BreachModal() {
               ) : (
                 <span className="text-text-muted">STREAK 0/5</span>
               )}
-              {activeTargetId === 'gov_db' && (
-                <span className="font-bold text-accent-cyan">
-                  ICE: KEY_ESCROW (+15% Breach 0x Shards)
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {hasMatrixDecryptor && (
+                  <span className="font-bold text-accent-emerald">
+                    DEC_MATRIX (+20% 0x, +3s)
+                  </span>
+                )}
+                {activeTargetId === 'gov_db' && (
+                  <span className="font-bold text-accent-cyan">
+                    ICE: KEY_ESCROW (+15% Breach 0x Shards)
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

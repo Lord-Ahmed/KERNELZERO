@@ -8,6 +8,7 @@ import {
   computeProductionFromInput,
   getMilestoneMultiplier,
   getNextMilestone,
+  getTotalMasteryStars,
   isRedlineActive,
 } from '../engine/math';
 import { formatBytes, formatRate } from '../engine/decimal';
@@ -45,6 +46,9 @@ export function GeneratorsTab() {
     breachSurgeActive,
     signalOverclockActive,
     redlineActive,
+    equippedHardware,
+    siphonHeat,
+    masteryStars,
   } = useGameStore(
     useShallow((s) => ({
       bytes: s.bytes,
@@ -62,6 +66,9 @@ export function GeneratorsTab() {
       breachSurgeActive: s.breachSurgeSec > 0,
       signalOverclockActive: s.signalOverclockSec > 0,
       redlineActive: isRedlineActive(s),
+      equippedHardware: s.equippedHardware,
+      siphonHeat: s.equippedHardware.cooling === 'cool_siphon' ? Math.round(s.heat) : 0,
+      masteryStars: getTotalMasteryStars(s.targets),
     })),
   );
 
@@ -79,6 +86,9 @@ export function GeneratorsTab() {
         breachSurgeActive,
         signalOverclockActive,
         redlineActive,
+        equippedHardware,
+        siphonHeat,
+        masteryStars,
       }),
     [
       generators,
@@ -92,6 +102,9 @@ export function GeneratorsTab() {
       breachSurgeActive,
       signalOverclockActive,
       redlineActive,
+      equippedHardware,
+      siphonHeat,
+      masteryStars,
     ],
   );
 

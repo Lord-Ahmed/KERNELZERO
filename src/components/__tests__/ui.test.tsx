@@ -6,12 +6,13 @@ import { UPGRADES } from '../../engine/data/upgrades';
 import { useGameStore } from '../../store/gameStore';
 import { TopHud } from '../TopHud';
 import { ActionDock } from '../ActionDock';
-import { AchievementsModal } from '../AchievementsModal';
+import { AchievementsModal, AchievementToastStack } from '../AchievementsModal';
 import { TelemetryModal } from '../TelemetryModal';
 import { ManualModal } from '../ManualModal';
 import { UpgradesTab } from '../UpgradesTab';
 import { OpsTab } from '../OpsTab';
 import { NetworkTab } from '../NetworkTab';
+import { DarknetTab } from '../DarknetTab';
 
 import topHudSource from '../TopHud.tsx?raw';
 import actionDockSource from '../ActionDock.tsx?raw';
@@ -20,6 +21,11 @@ import networkTabSource from '../NetworkTab.tsx?raw';
 import achievementsModalSource from '../AchievementsModal.tsx?raw';
 import opsTabSource from '../OpsTab.tsx?raw';
 import appShellSource from '../AppShell.tsx?raw';
+import darknetTabSource from '../DarknetTab.tsx?raw';
+import upgradesTabSource from '../UpgradesTab.tsx?raw';
+import telemetryModalSource from '../TelemetryModal.tsx?raw';
+import manualModalSource from '../ManualModal.tsx?raw';
+import breachModalSource from '../BreachModal.tsx?raw';
 
 describe('UI components & Zustand selector hygiene', () => {
   beforeEach(() => {
@@ -39,6 +45,11 @@ describe('UI components & Zustand selector hygiene', () => {
       ['AchievementsModal', achievementsModalSource],
       ['OpsTab', opsTabSource],
       ['AppShell', appShellSource],
+      ['DarknetTab', darknetTabSource],
+      ['UpgradesTab', upgradesTabSource],
+      ['TelemetryModal', telemetryModalSource],
+      ['ManualModal', manualModalSource],
+      ['BreachModal', breachModalSource],
     ])(
       '%s does not subscribe to the full store via (s) => s or state: s',
       (_name, source) => {
@@ -471,6 +482,154 @@ describe('UI components & Zustand selector hygiene', () => {
 
       expect(screen.getByText(/COMBO ×4 · 1\.4×/i)).toBeInTheDocument();
       expect(screen.getByText('STREAK 3/5')).toBeInTheDocument();
+    });
+  });
+
+  describe('DarknetTab Hardware Rig', () => {
+    it('renders 4 rig slots, unlocks a module with 0x Shards, auto-equips it, and swaps to another unlocked module cleanly', () => {
+      act(() => {
+        useGameStore.setState({
+          unlockedAct: 3,
+          shards: 50,
+        });
+      });
+
+      render(<DarknetTab />);
+
+      expect(screen.getByText('HARDWARE // CYBERDECK RIG')).toBeInTheDocument();
+      expect(screen.getByText('0/4 SLOTS')).toBeInTheDocument();
+      expect(screen.getAllByText('CPU').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('NIC').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('COOLING').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('DECRYPTOR').length).toBeGreaterThanOrEqual(1);
+
+      // Unlock Overclocked Core (10 0x) -> deducts 10 shards and auto-equips
+      fireEvent.click(screen.getByRole('button', { name: 'UNLOCK (10 0x)' }));
+
+      const afterFirstUnlock = useGameStore.getState();
+      expect(afterFirstUnlock.shards).toBe(40);
+      expect(afterFirstUnlock.unlockedHardware.cpu_overclock).toBe(true);
+      expect(afterFirstUnlock.equippedHardware.cpu).toBe('cpu_overclock');
+      expect(screen.getByText('1/4 SLOTS')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'EQUIPPED' })).toBeDisabled();
+
+      // Unlock Threadripper Array (30 0x) -> auto-equips higher-cost module, leaving Overclocked Core swappable
+      fireEvent.click(screen.getByRole('button', { name: 'UNLOCK (30 0x)' }));
+
+      const afterSecondUnlock = useGameStore.getState();
+      expect(afterSecondUnlock.shards).toBe(10);
+      expect(afterSecondUnlock.unlockedHardware.cpu_threadripper).toBe(true);
+      expect(afterSecondUnlock.equippedHardware.cpu).toBe('cpu_threadripper');
+
+      // Swap back to Overclocked Core via EQUIP button (no shard cost)
+      const equipBtn = screen.getByRole('button', { name: 'EQUIP' });
+      fireEvent.click(equipBtn);
+
+      const afterSwap = useGameStore.getState();
+      expect(afterSwap.shards).toBe(10);
+      expect(afterSwap.equippedHardware.cpu).toBe('cpu_overclock');
+    });
+  });
+
+  describe('NetworkTab Mastery Stars', () => {
+    it('renders Mastery Star header summary and per-target star ranks with shard bonus badges', () => {
+      act(() => {
+        useGameStore.setState((prev) => ({
+          unlockedAct: 2,
+          targets: {
+            ...prev.targets,
+            home_router: { breachCount: 15, currentDamage: D(0) }, // 2 stars
+            cafe_pos: { breachCount: 5, currentDamage: D(0) }, // 1 star
+            indie_saas: { breachCount: 30, currentDamage: D(0) }, // 3 stars
+          },
+        }));
+      });
+
+      render(<NetworkTab />);
+
+      // Total = 6 stars -> +30% GLOBAL BPS
+      expect(screen.getByText('★ 6/24 · +30% GLOBAL BPS')).toBeInTheDocument();
+
+      // Per-target mastery ranks and shard bonus badges
+      expect(screen.getByLabelText('Mastery Rank 2 of 3')).toBeInTheDocument();
+      expect(screen.getByText('15/30')).toBeInTheDocument();
+      expect(screen.getByText('+20% 0x')).toBeInTheDocument();
+
+      expect(screen.getByLabelText('Mastery Rank 1 of 3')).toBeInTheDocument();
+      expect(screen.getByText('5/15')).toBeInTheDocument();
+      expect(screen.getByText('+10% 0x')).toBeInTheDocument();
+
+      expect(screen.getByLabelText('Mastery Rank 3 of 3')).toBeInTheDocument();
+      expect(screen.getByText('30 (MAX ★)')).toBeInTheDocument();
+      expect(screen.getByText('+30% 0x')).toBeInTheDocument();
+    });
+  });
+
+  describe('UpgradesTab Category Filters & 28 Upgrades', () => {
+    it('renders 0/28 counter and ALL/NODES/GLOBAL/ACTIVE filters, filters to ACTIVE, and compiles across all affordable upgrades', () => {
+      // Budget 4110 covers: u_bash (60, NODES) + u_keys (350, ACTIVE) + u_syn (1100, NODES) + u_keylog (2500, ACTIVE) = 4010
+      act(() => {
+        useGameStore.setState({ bytes: D(4110) });
+      });
+
+      render(<UpgradesTab />);
+
+      expect(screen.getByText(`0/${UPGRADES.length}`)).toBeInTheDocument();
+      expect(UPGRADES).toHaveLength(28);
+
+      const allFilter = screen.getByRole('button', { name: 'ALL' });
+      const nodesFilter = screen.getByRole('button', { name: 'NODES' });
+      const globalFilter = screen.getByRole('button', { name: 'GLOBAL' });
+      const activeFilter = screen.getByRole('button', { name: 'ACTIVE' });
+
+      expect(allFilter).toHaveAttribute('aria-pressed', 'true');
+      expect(nodesFilter).toBeInTheDocument();
+      expect(globalFilter).toBeInTheDocument();
+      expect(activeFilter).toBeInTheDocument();
+
+      // Switch to ACTIVE filter -> shows Mechanical Keycaps & Kernel Keylogger Hook, hides non-active items
+      fireEvent.click(activeFilter);
+      expect(activeFilter).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Mechanical Keycaps')).toBeInTheDocument();
+      expect(screen.getByText('Kernel Keylogger Hook')).toBeInTheDocument();
+      expect(screen.queryByText('Bash Alias Loop')).not.toBeInTheDocument();
+      expect(screen.queryByText('Async Socket Pipeline')).not.toBeInTheDocument();
+
+      // COMPILE ALL still purchases across ALL affordable UPGRADES (4 upgrades: 2 NODES + 2 ACTIVE)
+      const compileAllBtn = screen.getByRole('button', { name: /COMPILE ALL \(4/i });
+      fireEvent.click(compileAllBtn);
+
+      const after = useGameStore.getState();
+      expect(after.upgrades.u_bash).toBe(true);
+      expect(after.upgrades.u_keys).toBe(true);
+      expect(after.upgrades.u_syn).toBe(true);
+      expect(after.upgrades.u_keylog).toBe(true);
+      expect(after.upgrades.u_async).toBe(false);
+      expect(after.bytes.eq(D(100))).toBe(true);
+      expect(screen.getByText(`4/${UPGRADES.length}`)).toBeInTheDocument();
+    });
+  });
+
+  describe('AchievementToastStack 2-toast cap', () => {
+    it('renders at most 2 toast banners simultaneously when 4 achievement toasts are queued', () => {
+      act(() => {
+        useGameStore.setState({
+          achievementToasts: [
+            { id: 'first_click', title: 'First Payload', description: 'Desc 1' },
+            { id: 'first_macro', title: 'Script Kiddie', description: 'Desc 2' },
+            { id: 'gen_10', title: 'Scale Out', description: 'Desc 3' },
+            { id: 'redline_first', title: 'Thermal Dancer', description: 'Desc 4' },
+          ],
+        });
+      });
+
+      render(<AchievementToastStack />);
+
+      expect(screen.getAllByText('Achievement Unlocked')).toHaveLength(2);
+      expect(screen.queryByText('First Payload')).not.toBeInTheDocument();
+      expect(screen.queryByText('Script Kiddie')).not.toBeInTheDocument();
+      expect(screen.getByText('Scale Out')).toBeInTheDocument();
+      expect(screen.getByText('Thermal Dancer')).toBeInTheDocument();
     });
   });
 });

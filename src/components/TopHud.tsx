@@ -6,6 +6,7 @@ import { formatBytes, formatDuration, formatNumber, formatRate } from '../engine
 import {
   computeProductionFromInput,
   countUnlockedAchievementsMap,
+  getTotalMasteryStars,
   isRedlineActive,
 } from '../engine/math';
 import { ACHIEVEMENTS } from '../engine/data/achievements';
@@ -31,6 +32,9 @@ export function TopHud() {
     shardItems,
     isThrottled,
     redlineActive,
+    equippedHardware,
+    siphonHeat,
+    masteryStars,
     toggleFlux,
     setAchievementsOpen,
     setSettingsOpen,
@@ -57,6 +61,9 @@ export function TopHud() {
       shardItems: s.shardItems,
       isThrottled: s.isThrottled,
       redlineActive: isRedlineActive(s),
+      equippedHardware: s.equippedHardware,
+      siphonHeat: s.equippedHardware.cooling === 'cool_siphon' ? Math.round(s.heat) : 0,
+      masteryStars: getTotalMasteryStars(s.targets),
       toggleFlux: s.toggleFlux,
       setAchievementsOpen: s.setAchievementsOpen,
       setSettingsOpen: s.setSettingsOpen,
@@ -78,6 +85,9 @@ export function TopHud() {
       breachSurgeActive,
       signalOverclockActive,
       redlineActive,
+      equippedHardware,
+      siphonHeat,
+      masteryStars,
     });
     return {
       totalBps: prod.totalBps,
@@ -97,6 +107,9 @@ export function TopHud() {
     breachSurgeActive,
     signalOverclockActive,
     redlineActive,
+    equippedHardware,
+    siphonHeat,
+    masteryStars,
   ]);
 
   return (

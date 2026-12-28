@@ -1,6 +1,9 @@
 import type { AchievementId, GameState } from '../types';
 import { GENERATORS } from './generators';
+import { HARDWARE_MODULES, HARDWARE_SLOTS } from './hardware';
 import { CRON_TIERS } from './shardShop';
+import { getTotalMasteryStars } from './targets';
+import { UPGRADES } from './upgrades';
 
 export interface AchievementDef {
   id: AchievementId;
@@ -142,6 +145,78 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     title: 'PROJECT SINGULARITY',
     description: 'Activate the capstone node in the Kernel Tree.',
     check: (s) => s.kernelNodes.k_singul,
+  },
+  {
+    id: 'crit_10',
+    title: 'Precision Strike',
+    description: 'Land 10 Critical Exploits.',
+    check: (s) => s.stats.totalCrits >= 10,
+  },
+  {
+    id: 'crit_100',
+    title: 'Zero-Day Surgeon',
+    description: 'Land 100 Critical Exploits.',
+    check: (s) => s.stats.totalCrits >= 100,
+  },
+  {
+    id: 'contracts_5',
+    title: 'Freelance Operator',
+    description: 'Complete 5 Tactical Contracts.',
+    check: (s) => s.stats.contractsCompleted >= 5,
+  },
+  {
+    id: 'contracts_25',
+    title: 'Shadow Broker',
+    description: 'Complete 25 Tactical Contracts.',
+    check: (s) => s.stats.contractsCompleted >= 25,
+  },
+  {
+    id: 'streak_5',
+    title: 'Flawless Intrusion',
+    description: 'Reach a 5/5 Breach Matrix Streak.',
+    check: (s) => s.breachStreak >= 5,
+  },
+  {
+    id: 'mastery_3',
+    title: 'Veteran Pentester',
+    description: 'Earn 3 Target Mastery Stars.',
+    check: (s) => getTotalMasteryStars(s.targets) >= 3,
+  },
+  {
+    id: 'mastery_12',
+    title: 'Network Overlord',
+    description: 'Earn 12 Target Mastery Stars.',
+    check: (s) => getTotalMasteryStars(s.targets) >= 12,
+  },
+  {
+    id: 'hardware_1',
+    title: 'Custom Silicon',
+    description: 'Unlock your first Cyberdeck Hardware module.',
+    check: (s) => HARDWARE_MODULES.some((m) => s.unlockedHardware[m.id]),
+  },
+  {
+    id: 'hardware_4',
+    title: 'Full Rig Online',
+    description: 'Equip a hardware module in all 4 Cyberdeck slots.',
+    check: (s) => HARDWARE_SLOTS.every((slot) => s.equippedHardware[slot] !== null),
+  },
+  {
+    id: 'research_all',
+    title: 'Complete Compiler',
+    description: 'Compile all 28 Research Exploits in one run.',
+    check: (s) => UPGRADES.every((u) => s.upgrades[u.id]),
+  },
+  {
+    id: 'bytes_1pb',
+    title: 'Petabyte Dominion',
+    description: 'Exfiltrate 1 PB lifetime bytes.',
+    check: (s) => s.lifetimeBytes.gte(1e15),
+  },
+  {
+    id: 'root_100',
+    title: 'Kernel Architect',
+    description: 'Earn 100 total #ROOT across wipes.',
+    check: (s) => s.totalEarnedRoot >= 100,
   },
 ];
 

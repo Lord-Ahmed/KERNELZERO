@@ -112,12 +112,14 @@ export function AchievementToastStack() {
 
   if (toasts.length === 0) return null;
 
+  const visibleToasts = toasts.slice(-2);
+
   return (
     <div
       className="fixed bottom-[136px] right-2.5 sm:bottom-4 sm:right-4 z-40 flex flex-col gap-2 w-[min(90vw,19rem)] pointer-events-none"
       aria-live="polite"
     >
-      {toasts.map((toast) => (
+      {visibleToasts.map((toast) => (
         <div
           key={toast.id}
           className="animate-toast-in pointer-events-auto rounded-sm border border-accent-emerald/70 bg-bg-card/95 shadow-xl p-2.5 flex items-start gap-2"

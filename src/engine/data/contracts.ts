@@ -79,10 +79,12 @@ export function generateContractSlot(
     return scaled * shardMult;
   };
 
+  let baseSlot: ContractSlot;
+
   switch (chosen.kind) {
     case 'inject_clicks': {
       const targetValue = 18 + state.unlockedAct * 7;
-      return {
+      baseSlot = {
         id,
         kind: 'inject_clicks',
         category: chosen.category,
@@ -96,11 +98,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'earn_bytes': {
       const targetBytes = Decimal.max(250, prod.baseBps.mul(45).add(prod.clickPower.mul(18)));
-      return {
+      baseSlot = {
         id,
         kind: 'earn_bytes',
         category: chosen.category,
@@ -116,11 +119,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'buy_nodes': {
       const targetValue = 4 + state.unlockedAct * 2;
-      return {
+      baseSlot = {
         id,
         kind: 'buy_nodes',
         category: chosen.category,
@@ -134,11 +138,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'crit_hits': {
       const targetValue = 2 + state.unlockedAct;
-      return {
+      baseSlot = {
         id,
         kind: 'crit_hits',
         category: chosen.category,
@@ -152,11 +157,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'hold_redline': {
       const targetValue = 10 + state.unlockedAct * 3;
-      return {
+      baseSlot = {
         id,
         kind: 'hold_redline',
         category: chosen.category,
@@ -170,11 +176,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'breach_targets': {
       const targetValue = 1 + Math.floor(state.unlockedAct / 2);
-      return {
+      baseSlot = {
         id,
         kind: 'breach_targets',
         category: chosen.category,
@@ -188,11 +195,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'breach_matrix': {
       const targetValue = 1;
-      return {
+      baseSlot = {
         id,
         kind: 'breach_matrix',
         category: chosen.category,
@@ -206,11 +214,12 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
 
     case 'claim_signals': {
       const targetValue = 1;
-      return {
+      baseSlot = {
         id,
         kind: 'claim_signals',
         category: chosen.category,
@@ -224,8 +233,20 @@ export function generateContractSlot(
         rerollCooldownSec: 0,
         completed: false,
       };
+      break;
     }
   }
+
+  if (state.equippedHardware?.cpu === 'cpu_neural') {
+    return {
+      ...baseSlot,
+      rewardBytes: baseSlot.rewardBytes.mul(1.25),
+      rewardShards: baseSlot.rewardShards > 0 ? Math.round(baseSlot.rewardShards * 1.25) : 0,
+      rewardFluxSec: Math.round(baseSlot.rewardFluxSec * 1.25),
+    };
+  }
+
+  return baseSlot;
 }
 
 export function generateInitialContracts(

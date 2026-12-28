@@ -1,4 +1,4 @@
-import type { TargetIceModifier, TargetId } from '../types';
+import type { MasteryRank, TargetIceModifier, TargetId, TargetState } from '../types';
 
 export interface TargetDef {
   id: TargetId;
@@ -14,6 +14,22 @@ export interface TargetDef {
 
 export const TARGET_HP_GROWTH = 2.5;
 export const TARGET_REWARD_GROWTH = 1.5;
+export const MASTERY_THRESHOLDS = [5, 15, 30] as const;
+
+export function getTargetMasteryRank(breachCount: number): MasteryRank {
+  if (breachCount >= 30) return 3;
+  if (breachCount >= 15) return 2;
+  if (breachCount >= 5) return 1;
+  return 0;
+}
+
+export function getTotalMasteryStars(targets: Record<TargetId, TargetState>): number {
+  let total = 0;
+  for (const t of TARGETS) {
+    total += getTargetMasteryRank(targets[t.id].breachCount);
+  }
+  return total;
+}
 
 export const TARGETS: readonly TargetDef[] = [
   {

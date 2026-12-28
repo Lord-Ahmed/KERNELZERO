@@ -7,6 +7,7 @@ import { CRON_TIERS, SHARD_SHOP_ITEMS } from './data/shardShop';
 import { KERNEL_NODES } from './data/kernelTree';
 import { FACTIONS } from './data/factions';
 import { ACHIEVEMENTS } from './data/achievements';
+import { HARDWARE_MAP, HARDWARE_MODULES, HARDWARE_SLOTS } from './data/hardware';
 import {
   ALL_CONTRACT_KINDS,
   CONTRACT_REROLL_COOLDOWN_SEC,
@@ -22,6 +23,8 @@ import type {
   FactionId,
   GameState,
   GeneratorId,
+  HardwareModuleId,
+  HardwareSlot,
   KernelNodeId,
   ShardItemId,
   TargetId,
@@ -30,7 +33,7 @@ import type {
   ZeroDaySignal,
 } from './types';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 interface SerializedGenerator {
   boughtCount: number;
@@ -95,6 +98,8 @@ export interface SerializedSave {
   factions: FactionId[];
   kernelNodes: Record<KernelNodeId, boolean>;
   achievements: Record<string, boolean>;
+  unlockedHardware: Record<string, boolean>;
+  equippedHardware: Record<HardwareSlot, HardwareModuleId | null>;
   heat: number;
   isThrottled: boolean;
   throttleRemainingSec: number;
@@ -210,6 +215,8 @@ export function serializeState(state: GameState): SerializedSave {
     factions: [...state.factions],
     kernelNodes: { ...state.kernelNodes },
     achievements: { ...state.achievements },
+    unlockedHardware: { ...state.unlockedHardware },
+    equippedHardware: { ...state.equippedHardware },
     heat: state.heat,
     isThrottled: state.isThrottled,
     throttleRemainingSec: state.throttleRemainingSec,
@@ -313,6 +320,11 @@ export function migrateSave(raw: unknown): Record<string, unknown> | null {
     if (obj.breachStreak === undefined) obj.breachStreak = 0;
     if (obj.nextContractId === undefined) obj.nextContractId = 1;
     obj.version = 3;
+  }
+
+  // Migration v3 -> v4: hardware rig defaults handled safely during deserialization
+  if (version < 4) {
+    obj.version = 4;
   }
 
   return obj;
@@ -422,6 +434,30 @@ export function deserializeState(raw: unknown): GameState | null {
     }
   }
 
+  const rawUnlockedHw = migrated.unlockedHardware as Record<string, unknown> | undefined;
+  if (rawUnlockedHw && typeof rawUnlockedHw === 'object') {
+    for (const m of HARDWARE_MODULES) {
+      base.unlockedHardware[m.id] = safeBool(rawUnlockedHw[m.id], false);
+    }
+  }
+
+  const rawEquippedHw = migrated.equippedHardware as Record<string, unknown> | undefined;
+  if (rawEquippedHw && typeof rawEquippedHw === 'object') {
+    for (const slot of HARDWARE_SLOTS) {
+      const candidate = rawEquippedHw[slot];
+      if (
+        typeof candidate === 'string' &&
+        candidate in HARDWARE_MAP &&
+        HARDWARE_MAP[candidate as HardwareModuleId].slot === slot &&
+        base.unlockedHardware[candidate as HardwareModuleId]
+      ) {
+        base.equippedHardware[slot] = candidate as HardwareModuleId;
+      } else {
+        base.equippedHardware[slot] = null;
+      }
+    }
+  }
+
   base.heat = safeNumber(migrated.heat, 0, 0, 100);
   base.isThrottled = safeBool(migrated.isThrottled, false);
   base.throttleRemainingSec = safeNumber(migrated.throttleRemainingSec, 0, 0, 60);
@@ -435,7 +471,7 @@ export function deserializeState(raw: unknown): GameState | null {
     base.comboCount = 0;
   }
   base.breachStreak = Math.floor(safeNumber(migrated.breachStreak, 0, 0, 5));
-  base.fluxSeconds = safeNumber(migrated.fluxSeconds, 0, 0, 8 * 3600);
+  base.fluxSeconds = safeNumber(migrated.fluxSeconds, 0, 0, 10 * 3600);
   base.fluxActive = safeBool(migrated.fluxActive, false);
 
   const act = Math.floor(safeNumber(migrated.unlockedAct, 1, 1, 4));

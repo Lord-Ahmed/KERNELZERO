@@ -3,8 +3,31 @@
 Persistent session handoff log tracking completed work, active work, remaining tasks, and verification status.
 
 - **Repository**: https://github.com/Lord-Ahmed/KERNELZERO
-- **Status**: ITERATION 2 VERIFIED (Tactical Contracts, Combo/Crit, Target ICE & Breach Streak verified)
+- **Status**: ITERATION 3 VERIFIED (Cyberdeck Hardware Rig, 28 Upgrades, Target Mastery Stars & 32 Achievements verified)
 - **Last Updated**: 2026-12-28
+
+## Iteration 3 — Cyberdeck Hardware Rig, Expanded Research (28), Target Mastery Ranks & 32 Achievements
+
+- [x] **Google Stitch Screens Added (`projects/12880550477772090509`)**
+  - [x] `Darknet Cyberdeck Hardware Rig & Target Mastery - Desktop`
+  - [x] `Mobile Cyberdeck Rig & Target Mastery`
+- [x] **Engine & Save (`SAVE_VERSION = 4` with non-mutating `v1 -> v2 -> v3 -> v4` migration & `10 * 3600` Flux clamp)**
+  - [x] Cyberdeck Hardware Rig (`src/engine/data/hardware.ts`): 4 hot-swappable slots (`cpu`, `nic`, `cooling`, `decryptor`), 12 permanent `0x Shard` modules (`cpu_overclock`, `cpu_threadripper`, `cpu_neural`, `nic_dual`, `nic_ghost`, `nic_harvester`, `cool_vapor`, `cool_redline`, `cool_siphon`, `dec_matrix`, `dec_rootkit`, `dec_chronos`), retained permanently across `wipeAndReboot()`
+  - [x] Expanded Research (`src/engine/data/upgrades.ts`): `15 -> 28` upgrades (`u_keylog`, `u_combo_pipe`, T1–T8 ×3 upgrades, `u_hyperbus`, `u_exascale`, `u_rootzero`)
+  - [x] Target Mastery Ranks (`5 / 15 / 30` breaches -> `★/★★/★★★`, `+5%` global BPS per star up to `+120%`, `+10%` target `0x` Shards per rank)
+  - [x] Expanded Achievements (`20 -> 32`) covering crits, contracts, breach streak, mastery stars, hardware rig, full research, `1 PB` lifetime bytes, and `100 #ROOT`
+- [x] **UI & Component Updates (`src/components/`)**
+  - [x] `DarknetTab.tsx`: Cyberdeck Hardware Rig 4-slot status strip + 12 permanent unlock/equip cards (`>= 44×44 px`)
+  - [x] `UpgradesTab.tsx`: Category filter pills (`ALL`, `NODES`, `GLOBAL`, `ACTIVE`) alongside `HIDE COMPILED` and global `COMPILE ALL` across all 28 upgrades
+  - [x] `NetworkTab.tsx`: Mastery Star summary (`★ X/24`) & 3-star rank indicators with next star threshold
+  - [x] `TelemetryModal.tsx`, `ManualModal.tsx`, `BreachModal.tsx`, `TopHud.tsx`, `ActionDock.tsx`, `GeneratorsTab.tsx`: Hardware, Thermal Siphon & Mastery breakdown rows/docs, `DEC_MATRIX` (`+3s`, `+20% 0x`) Breach display, and `AchievementToastStack` 2-toast cap (`toasts.slice(-2)`)
+- [x] **Verification Status (Iteration 3)**
+  - [x] `npx tsc --noEmit` — 0 errors
+  - [x] `npm run test:run` — 4/4 files, 57/57 tests passed (`math`, `breach`, `save`, `ui`)
+  - [x] `npm run build` — clean `dist/` (`./` relative paths verified in `dist/index.html`)
+  - [x] Live headless Chrome verification (`1280×800` & `390×844`) — 0 console errors, 0 failed network requests, 0 horizontal overflow, `0` `<44×44 px` violations, Hardware Rig unlock/equip, Target Mastery `★ 6/24`, 28 upgrades + category filters, `BreachModal` `DEC_MATRIX` +3s, `AchievementToastStack` 2-toast cap verified
+- [ ] **Next Iteration Preview (Iteration 4)**
+  - [ ] Endgame Kernel Overdrive / Challenge Runs / Audio Polish
 
 ## Iteration 2 — Tactical Contracts, Keystroke Combo & Critical Exploits, Target ICE Modifiers & Breach Streak
 
