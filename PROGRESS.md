@@ -3,6 +3,7 @@
 Persistent session handoff log tracking completed work, active work, remaining tasks, and verification status.
 
 - **Repository**: https://github.com/Lord-Ahmed/KERNELZERO
+- **Status**: COMPLETE (MVP built, tested, verified in Desktop & Mobile browser, pushed to `main`)
 - **Last Updated**: 2026-12-28
 
 ## Phase Status
@@ -37,6 +38,7 @@ Persistent session handoff log tracking completed work, active work, remaining t
   - [x] `BreachModal.tsx`, `DarknetTab.tsx`, `KernelTab.tsx`
   - [x] `AchievementsModal.tsx`, `SettingsModal.tsx`, `ReconnectModal.tsx`
   - [x] `AppShell.tsx`, `src/App.tsx`, `src/main.tsx`
+  - [x] Fixed `useShallow` selector bug (commit `7b2dfb1`): moved derived `Decimal`/object computations into `useMemo`
 - [x] **Phase 4 — Unit Tests (`src/engine/__tests__/`)**
   - [x] `math.test.ts` (6 tests passed)
   - [x] `breach.test.ts` (2 tests passed — 50 random boards)
@@ -44,8 +46,14 @@ Persistent session handoff log tracking completed work, active work, remaining t
 - [x] **Phase 5 — Automated Verification**
   - [x] `npx tsc --noEmit` — 0 errors
   - [x] `npm run test:run` — 3/3 files, 12/12 tests passed
-  - [x] `npm run build` — clean `dist/` (`index-DMd2NYit.css`, `index-BLcwVWDd.js`)
-- [~] **Phase 6 — Live Browser Verification & Walkthrough**
-  - [ ] Desktop `1280×800` verified + screenshot
-  - [ ] Mobile `390×844` verified + screenshot
-  - [ ] Final push & `walkthrough.md` artifact
+  - [x] `npm run build` — clean `dist/` (`./` relative paths verified in `dist/index.html`)
+- [x] **Phase 6 — Live Browser Verification & Walkthrough**
+  - [x] Desktop `1280×800` verified (0 console errors, 0 failed requests, T1 + Bash Alias Loop purchased, no horizontal overflow) + screenshot
+  - [x] Mobile `390×844` verified (thumb-zone layout in `100dvh`, RESEARCH tab switched, no horizontal overflow) + screenshot
+  - [x] `walkthrough.md` artifact generated & final commit pushed to `origin main`
+
+## Commit History
+- `dda426d` — `feat(core): scaffold KERNEL//ZERO engine, adapters, audio, store, and loop`
+- `ad7785f` — `feat(ui,test): implement Terminal Dark mobile-first UI, modals, and Vitest suite`
+- `7b2dfb1` — `fix(ui): avoid allocating Decimal/objects inside Zustand useShallow selectors`
+- Final commit — `docs: finalize PROGRESS.md after full browser verification`
