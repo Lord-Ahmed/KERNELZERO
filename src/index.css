@@ -1,0 +1,185 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-bg-root: #0A0E14;
+  --color-bg-card: #111827;
+  --color-bg-elevated: #161F30;
+  --color-border-hairline: #1F2937;
+  --color-text-primary: #E2E8F0;
+  --color-text-muted: #94A3B8;
+  --color-accent-emerald: #10B981;
+  --color-accent-cyan: #06B6D4;
+  --color-accent-amber: #F59E0B;
+  --color-accent-red: #EF4444;
+  --color-accent-violet: #A855F7;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --scrollbar-thumb: #475569;
+  --scrollbar-track: #0A0E14;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background-color: var(--color-bg-root);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"] {
+    touch-action: manipulation;
+    user-select: none;
+  }
+}
+
+.app-shell {
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  background-color: var(--color-bg-root);
+}
+
+@supports (height: 100dvh) {
+  .app-shell {
+    height: 100dvh;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  overscroll-behavior: contain;
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller {
+    scrollbar-width: auto;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native modal dialog containment */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--color-border-hairline);
+  border-radius: 0.75rem;
+  background-color: var(--color-bg-card);
+  color: var(--color-text-primary);
+  max-width: min(94vw, 34rem);
+  max-height: 88dvh;
+  width: 100%;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+dialog:modal.modal-wide {
+  max-width: min(96vw, 44rem);
+}
+
+dialog::backdrop {
+  background: rgba(4, 7, 12, 0.78);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Reduced-motion-safe animations */
+@keyframes pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-pulse-dot {
+    animation: pulse-dot 1.6s ease-in-out infinite;
+  }
+  .animate-float-up {
+    animation: float-up 700ms ease-out forwards;
+  }
+  .animate-toast-in {
+    animation: toast-in 200ms ease-out forwards;
+  }
+}
+
+[data-reduced-motion="true"] .animate-pulse-dot,
+[data-reduced-motion="true"] .animate-float-up,
+[data-reduced-motion="true"] .animate-toast-in {
+  animation: none !important;
+}
+
+[data-reduced-motion="true"] * {
+  scroll-behavior: auto !important;
+}
+
+.terminal-grid-bg {
+  background-image:
+    linear-gradient(rgba(31, 41, 55, 0.28) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(31, 41, 55, 0.28) 1px, transparent 1px);
+  background-size: 24px 24px;
+}

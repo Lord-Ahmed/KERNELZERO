@@ -1,0 +1,230 @@
+import type Decimal from 'break_eternity.js';
+
+export type GeneratorId =
+  | 'macro'
+  | 'scanner'
+  | 'sniffer'
+  | 'botnet'
+  | 'fuzzer'
+  | 'proxy'
+  | 'quantum'
+  | 'aicore';
+
+export type UpgradeId =
+  | 'u_bash'
+  | 'u_keys'
+  | 'u_syn'
+  | 'u_async'
+  | 'u_dpi'
+  | 'u_bof'
+  | 'u_mirai'
+  | 'u_poly'
+  | 'u_sym'
+  | 'u_ring0'
+  | 'u_onion'
+  | 'u_chain'
+  | 'u_shor'
+  | 'u_bgp'
+  | 'u_weights';
+
+export type TargetId =
+  | 'home_router'
+  | 'cafe_pos'
+  | 'indie_saas'
+  | 'reg_bank'
+  | 'gov_db'
+  | 'megacorp'
+  | 'orbital_sat'
+  | 'global_spine';
+
+export type ShardItemId =
+  | 'proxy_1'
+  | 'cron_1'
+  | 'breach_1'
+  | 'proxy_2'
+  | 'cron_2'
+  | 'scrubber'
+  | 'cron_3'
+  | 'deriv_link'
+  | 'cron_4';
+
+export type CronTier = 'cron_1' | 'cron_2' | 'cron_3' | 'cron_4';
+
+export type KernelNodeId =
+  | 'k_boot'
+  | 'k_persist'
+  | 'k_overclk'
+  | 'k_offline'
+  | 'k_swarm'
+  | 'k_exploit'
+  | 'k_stealth'
+  | 'k_discount'
+  | 'k_auto_t'
+  | 'k_dual'
+  | 'k_quantum'
+  | 'k_singul';
+
+export type FactionId = 'ghost_net' | 'red_line' | 'swarm_ai';
+
+export type AchievementId =
+  | 'first_click'
+  | 'first_macro'
+  | 'gen_10'
+  | 'gen_50'
+  | 'gen_100'
+  | 'all_gens'
+  | 'redline_first'
+  | 'ghost_evasion'
+  | 'target_1'
+  | 'target_5'
+  | 'target_8'
+  | 'breach_perfect'
+  | 'bytes_1mb'
+  | 'bytes_1gb'
+  | 'bytes_1tb'
+  | 'shards_500'
+  | 'faction_join'
+  | 'cron_auto'
+  | 'first_wipe'
+  | 'singularity';
+
+export type BuyMode = '1' | '10' | '25' | 'NEXT' | 'MAX';
+export type TabId = 'nodes' | 'research' | 'network' | 'darknet' | 'kernel';
+export type ActLevel = 1 | 2 | 3 | 4;
+
+export interface GeneratorState {
+  boughtCount: number;
+  freeCount: number;
+}
+
+export interface TargetState {
+  breachCount: number;
+  currentDamage: Decimal;
+}
+
+export type LogLevel = 'sys' | 'ok' | 'warn' | 'alert' | 'root' | 'cyan';
+
+export interface TerminalLogEntry {
+  id: number;
+  ts: string;
+  text: string;
+  level: LogLevel;
+}
+
+export type SignalRewardKind = 'bytes' | 'shards' | 'overclock';
+
+export interface ZeroDaySignal {
+  id: number;
+  remainingSec: number;
+  totalSec: number;
+  rewardKind: SignalRewardKind;
+}
+
+export interface UserSettings {
+  soundEnabled: boolean;
+  hapticsEnabled: boolean;
+  reducedMotion: boolean;
+}
+
+export interface GameStats {
+  totalClicks: number;
+  totalBreaches: number;
+  perfectBreaches: number;
+  ghostEvasions: number;
+  redlineReached: boolean;
+  signalsClaimed: number;
+  startedAt: number;
+  totalPlaySec: number;
+}
+
+export interface OfflineReport {
+  awaySec: number;
+  bytesGained: Decimal;
+  shardsGained: number;
+  targetsBreached: number;
+  cronPurchases: number;
+  fluxGainedSec: number;
+  stepsExecuted: number;
+}
+
+export interface AchievementToast {
+  id: AchievementId;
+  title: string;
+  description: string;
+}
+
+export interface GameState {
+  bytes: Decimal;
+  runBytes: Decimal;
+  lifetimeBytes: Decimal;
+
+  shards: number;
+  totalEarnedShards: number;
+
+  rootTokens: number;
+  totalEarnedRoot: number;
+  prestigeCount: number;
+
+  generators: Record<GeneratorId, GeneratorState>;
+  upgrades: Record<UpgradeId, boolean>;
+  targets: Record<TargetId, TargetState>;
+  activeTargetId: TargetId;
+
+  shardItems: Record<ShardItemId, boolean>;
+  permanentCrons: Record<CronTier, boolean>;
+  cronEnabled: Record<CronTier, boolean>;
+  cronTimers: Record<CronTier, number>;
+  botnetTimer: number;
+
+  factions: FactionId[];
+  kernelNodes: Record<KernelNodeId, boolean>;
+  achievements: Record<AchievementId, boolean>;
+
+  heat: number;
+  isThrottled: boolean;
+  throttleRemainingSec: number;
+  scrubberProgressSec: number;
+
+  breachCooldownSec: number;
+  breachSurgeSec: number;
+  signalOverclockSec: number;
+
+  fluxSeconds: number;
+  fluxActive: boolean;
+
+  unlockedAct: ActLevel;
+  researchUnlocked: boolean;
+
+  activeSignal: ZeroDaySignal | null;
+  nextSignalSec: number;
+
+  singularityCompleted: boolean;
+  singularityModalShown: boolean;
+
+  stats: GameStats;
+  logs: TerminalLogEntry[];
+  nextLogId: number;
+  lastSavedAt: number;
+
+  settings: UserSettings;
+}
+
+export interface ProductionSnapshot {
+  totalBps: Decimal;
+  baseBps: Decimal;
+  perGenerator: Record<GeneratorId, Decimal>;
+  shares: Record<GeneratorId, number>;
+  clickPower: Decimal;
+  redlineActive: boolean;
+  redlineMult: number;
+}
+
+export interface HeatParams {
+  heatGainPerClick: number;
+  heatCoolPerSec: number;
+  redlineMin: number;
+  redlineMax: number;
+  redlineBonus: number;
+  redlineMult: number;
+  isInRedline: boolean;
+}
