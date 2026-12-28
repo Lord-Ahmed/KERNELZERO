@@ -135,6 +135,7 @@ export interface GameStats {
   signalsClaimed: number;
   startedAt: number;
   totalPlaySec: number;
+  maxBps: Decimal;
 }
 
 export interface OfflineReport {
@@ -213,10 +214,84 @@ export interface ProductionSnapshot {
   totalBps: Decimal;
   baseBps: Decimal;
   perGenerator: Record<GeneratorId, Decimal>;
+  unitBps: Record<GeneratorId, Decimal>;
   shares: Record<GeneratorId, number>;
   clickPower: Decimal;
   redlineActive: boolean;
   redlineMult: number;
+}
+
+export interface ProductionBreakdown {
+  rawBaseBps: Decimal;
+  afterMilestoneBps: Decimal;
+  milestoneEffectiveMult: number;
+  afterSynergyBps: Decimal;
+  synergyEffectiveMult: number;
+  afterGenUpgradeBps: Decimal;
+  genUpgradeEffectiveMult: Decimal;
+  allBpsResearchMult: Decimal;
+  clickResearchMult: Decimal;
+  prestigeRootMult: Decimal;
+  achievementMult: Decimal;
+  achievementCount: number;
+  kernelBootMult: number;
+  kernelSingularityMult: number;
+  factionPassiveMult: number;
+  factionClickMult: number;
+  redlineActive: boolean;
+  redlineMult: number;
+  breachSurgeActive: boolean;
+  breachSurgeMult: number;
+  signalOverclockActive: boolean;
+  signalOverclockMult: number;
+  throttleActive: boolean;
+  throttleMult: number;
+  baseBps: Decimal;
+  totalBps: Decimal;
+  flatClickPower: Decimal;
+  bpsClickSynergy: Decimal;
+  clickPower: Decimal;
+}
+
+export interface RedlineBonusSlice {
+  factions: readonly FactionId[];
+  shardItems: Pick<Record<ShardItemId, boolean>, 'proxy_2'>;
+  kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_overclk'>;
+}
+
+export interface HeatStateSlice extends RedlineBonusSlice {
+  heat: number;
+  isThrottled: boolean;
+  shardItems: Pick<Record<ShardItemId, boolean>, 'proxy_1' | 'proxy_2'>;
+  kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_stealth' | 'k_overclk'>;
+}
+
+export interface ProductionInput {
+  generators: Record<GeneratorId, GeneratorState>;
+  upgrades: Record<UpgradeId, boolean>;
+  totalEarnedRoot: number;
+  achievements: Record<AchievementId, boolean>;
+  kernelNodes: Record<KernelNodeId, boolean>;
+  factions: readonly FactionId[];
+  shardItems: Record<ShardItemId, boolean>;
+  isThrottled: boolean;
+  breachSurgeActive: boolean;
+  signalOverclockActive: boolean;
+  redlineActive: boolean;
+}
+
+export interface ProductionBreakdownInput {
+  generators: Record<GeneratorId, GeneratorState>;
+  upgrades: Record<UpgradeId, boolean>;
+  totalEarnedRoot: number;
+  achievements: Record<AchievementId, boolean>;
+  kernelNodes: Record<KernelNodeId, boolean>;
+  factions: readonly FactionId[];
+  shardItems: Record<ShardItemId, boolean>;
+  isThrottled: boolean;
+  breachSurgeSec: number;
+  signalOverclockSec: number;
+  heat: number;
 }
 
 export interface HeatParams {

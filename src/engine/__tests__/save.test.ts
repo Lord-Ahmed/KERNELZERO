@@ -1,15 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../decimal';
 import { createInitialState } from '../defaults';
-import { exportSaveBase64, importSaveBase64 } from '../save';
+import { computeProduction, simulateOfflineProgress } from '../math';
+import { exportSaveBase64, importSaveBase64, migrateSave, serializeState } from '../save';
 import { useGameStore } from '../../store/gameStore';
 
+function fnv1aChecksum(payload: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < payload.length; i += 1) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
 describe('engine/save & Immutable Cron persistence', () => {
-  it('roundtrips huge Decimal values (> 1e350) through Base64 cleanly', () => {
+  it('roundtrips huge Decimal values (> 1e350) including stats.maxBps through Base64 cleanly', () => {
     const state = createInitialState(1700000000000);
     state.bytes = D('1.23456789e420');
     state.runBytes = D('9.87e380');
     state.lifetimeBytes = D('5.55e500');
+    state.stats.maxBps = D('7.77e395');
     state.targets.home_router.currentDamage = D('4.2e360');
     state.shards = 420;
     state.totalEarnedRoot = 123;
@@ -28,6 +48,7 @@ describe('engine/save & Immutable Cron persistence', () => {
     expect(result.state.bytes.eq(D('1.23456789e420'))).toBe(true);
     expect(result.state.runBytes.eq(D('9.87e380'))).toBe(true);
     expect(result.state.lifetimeBytes.eq(D('5.55e500'))).toBe(true);
+    expect(result.state.stats.maxBps.eq(D('7.77e395'))).toBe(true);
     expect(result.state.targets.home_router.currentDamage.eq(D('4.2e360'))).toBe(true);
     expect(result.state.shards).toBe(420);
     expect(result.state.totalEarnedRoot).toBe(123);
@@ -104,5 +125,185 @@ describe('engine/save & Immutable Cron persistence', () => {
     const after = useGameStore.getState();
     expect(after.shardItems.cron_1).toBe(false);
     expect(after.permanentCrons.cron_1).toBe(false);
+  });
+
+  it('imports a real v1 Base64 payload cleanly, defaults maxBps to 0, and never mutates migrateSave input', () => {
+    const baseState = createInitialState(1700000000000);
+    baseState.bytes = D(12345);
+    baseState.shards = 42;
+    baseState.stats.totalClicks = 77;
+    const v2Serialized = serializeState(baseState);
+
+    // Construct an authentic v1 payload without stats.maxBps
+    const v1Stats: Record<string, unknown> = {
+      totalClicks: v2Serialized.stats.totalClicks,
+      totalBreaches: v2Serialized.stats.totalBreaches,
+      perfectBreaches: v2Serialized.stats.perfectBreaches,
+      ghostEvasions: v2Serialized.stats.ghostEvasions,
+      redlineReached: v2Serialized.stats.redlineReached,
+      signalsClaimed: v2Serialized.stats.signalsClaimed,
+      startedAt: v2Serialized.stats.startedAt,
+      totalPlaySec: v2Serialized.stats.totalPlaySec,
+    };
+    const v1Data: Record<string, unknown> = {
+      ...v2Serialized,
+      version: 1,
+      stats: v1Stats,
+    };
+
+    const envelope = {
+      v: 1,
+      d: v1Data,
+      c: fnv1aChecksum(JSON.stringify(v1Data)),
+    };
+    const v1Base64 = encodeUtf8Base64(JSON.stringify(envelope));
+
+    const imported = importSaveBase64(v1Base64);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+
+    expect(imported.state.bytes.eq(D(12345))).toBe(true);
+    expect(imported.state.shards).toBe(42);
+    expect(imported.state.stats.totalClicks).toBe(77);
+    expect(imported.state.stats.maxBps.eq(D(0))).toBe(true);
+
+    // Verify migrateSave does not mutate input or input.stats
+    const rawCopy = JSON.parse(JSON.stringify(v1Data)) as {
+      version: number;
+      stats: Record<string, unknown>;
+    };
+    const migrated = migrateSave(rawCopy);
+    expect(migrated).not.toBeNull();
+    expect(migrated?.version).toBe(2);
+    expect((migrated?.stats as Record<string, unknown>).maxBps).toBe('0');
+    expect(rawCopy.version).toBe(1);
+    expect('maxBps' in rawCopy.stats).toBe(false);
+  });
+
+  it('buyAllAffordableUpgrades buys cheapest-first, skips unaffordable, deducts exact cost, and is no-op when 0 affordable', () => {
+    useGameStore.getState().hardReset();
+
+    // 0 affordable -> returns 0 and makes no state/log changes
+    const beforeLogsLen = useGameStore.getState().logs.length;
+    const zeroBought = useGameStore.getState().buyAllAffordableUpgrades();
+    expect(zeroBought).toBe(0);
+    expect(useGameStore.getState().logs.length).toBe(beforeLogsLen);
+
+    // Budget: 60 (u_bash) + 350 (u_keys) + 1100 (u_syn) = 1510, plus 100 leftover = 1610 (< 6500 u_async)
+    useGameStore.setState({ bytes: D(1610) });
+    const boughtCount = useGameStore.getState().buyAllAffordableUpgrades();
+    expect(boughtCount).toBe(3);
+
+    const after = useGameStore.getState();
+    expect(after.upgrades.u_bash).toBe(true);
+    expect(after.upgrades.u_keys).toBe(true);
+    expect(after.upgrades.u_syn).toBe(true);
+    expect(after.upgrades.u_async).toBe(false);
+    expect(after.bytes.eq(D(100))).toBe(true);
+    expect(after.logs[after.logs.length - 1].text).toContain('Batch compiled 3 exploits');
+
+    // Buying 1 upgrade logs single compile and deducts exact cost
+    useGameStore.setState({ bytes: D(6500) });
+    const singleBought = useGameStore.getState().buyAllAffordableUpgrades();
+    expect(singleBought).toBe(1);
+    const afterSingle = useGameStore.getState();
+    expect(afterSingle.upgrades.u_async).toBe(true);
+    expect(afterSingle.bytes.eq(D(0))).toBe(true);
+  });
+
+  it('tracks lifetime peak stats.maxBps across tick, injectPayload, flushLogs, purchases, offline sim, and wipeAndReboot', () => {
+    useGameStore.getState().hardReset();
+
+    // 1. Purchase generator updates maxBps
+    useGameStore.setState({ bytes: D(1e6), unlockedAct: 2 });
+    expect(useGameStore.getState().buyGenerator('macro')).toBe(true);
+    const afterGenMax = useGameStore.getState().stats.maxBps;
+    expect(afterGenMax.gt(0)).toBe(true);
+
+    // 2. Purchase upgrade & batch upgrade update maxBps
+    expect(useGameStore.getState().buyUpgrade('u_bash')).toBe(true);
+    const afterUpgMax = useGameStore.getState().stats.maxBps;
+    expect(afterUpgMax.gt(afterGenMax)).toBe(true);
+
+    expect(useGameStore.getState().buyAllAffordableUpgrades()).toBeGreaterThan(0);
+    const afterBatchMax = useGameStore.getState().stats.maxBps;
+    expect(afterBatchMax.gt(afterUpgMax)).toBe(true);
+
+    // 3. injectPayload entering Redline boosts BPS -> raises maxBps
+    useGameStore.setState({ heat: 69, unlockedAct: 2 });
+    const res = useGameStore.getState().injectPayload();
+    expect(res.triggeredRedline).toBe(true);
+    const afterRedlineMax = useGameStore.getState().stats.maxBps;
+    expect(afterRedlineMax.gt(afterBatchMax)).toBe(true);
+
+    // 4. Throttle drops current BPS, flushLogs clearing throttle restores BPS; maxBps keeps peak
+    useGameStore.setState({ heat: 10, isThrottled: true, throttleRemainingSec: 15 });
+    const flushRes = useGameStore.getState().flushLogs();
+    expect(flushRes.ghostEvasion).toBe(true);
+    expect(useGameStore.getState().stats.maxBps.gte(afterRedlineMax)).toBe(true);
+
+    // 5. tick() with Breach Surge active raises maxBps
+    useGameStore.setState({ breachSurgeSec: 30, heat: 80, isThrottled: false });
+    useGameStore.getState().tick(0.1);
+    const afterTickMax = useGameStore.getState().stats.maxBps;
+    expect(afterTickMax.gt(afterRedlineMax)).toBe(true);
+
+    // 6. selectFaction / buyShardItem / buyKernelNode / claimSignal / completeBreach
+    useGameStore.setState({
+      shards: 1000,
+      rootTokens: 50,
+      breachSurgeSec: 0,
+      signalOverclockSec: 0,
+      heat: 0,
+      activeSignal: { id: 1, remainingSec: 10, totalSec: 18, rewardKind: 'overclock' },
+    });
+    expect(useGameStore.getState().selectFaction('ghost_net')).toBe(true);
+    expect(useGameStore.getState().buyShardItem('proxy_2')).toBe(true);
+    expect(useGameStore.getState().buyKernelNode('k_boot')).toBe(true);
+    expect(useGameStore.getState().claimSignal()).not.toBeNull();
+    useGameStore.getState().completeBreach(
+      [
+        {
+          id: 2,
+          label: 'D2_SURGE',
+          sequence: ['1C', '55'],
+          rewardKind: 'surge',
+          rewardText: '30s ×2 BPS',
+          shardReward: 0,
+        },
+      ],
+      false,
+    );
+    const peakBeforeWipe = useGameStore.getState().stats.maxBps;
+    expect(
+      peakBeforeWipe.gte(computeProduction(useGameStore.getState()).totalBps),
+    ).toBe(true);
+
+    // 7. simulateOfflineProgress tracks higher maxBps when stronger state is simulated
+    const offlineInput = createInitialState();
+    offlineInput.generators.botnet.boughtCount = 20;
+    const sim = simulateOfflineProgress(offlineInput, 60);
+    expect(sim.nextState.stats.maxBps.gt(0)).toBe(true);
+
+    // 8. wipeAndReboot preserves lifetime stats.maxBps
+    useGameStore.setState({ lifetimeBytes: D(5e8), totalEarnedRoot: 0 });
+    expect(useGameStore.getState().wipeAndReboot()).toBe(true);
+    expect(useGameStore.getState().stats.maxBps.eq(peakBeforeWipe)).toBe(true);
+  });
+
+  it('tick() uses lazy cloning and keeps unchanged generators/targets/achievements/logs references stable', () => {
+    useGameStore.getState().hardReset();
+    const before = useGameStore.getState();
+
+    useGameStore.getState().tick(0.1);
+    const after = useGameStore.getState();
+
+    expect(after.stats.totalPlaySec).toBeCloseTo(before.stats.totalPlaySec + 0.1, 6);
+    expect(after.generators).toBe(before.generators);
+    expect(after.targets).toBe(before.targets);
+    expect(after.achievements).toBe(before.achievements);
+    expect(after.logs).toBe(before.logs);
+    expect(after.cronTimers).toBe(before.cronTimers);
+    expect(after.achievementToasts).toBe(before.achievementToasts);
   });
 });

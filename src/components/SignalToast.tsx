@@ -19,7 +19,7 @@ export function SignalToast() {
     <button
       type="button"
       onClick={() => claimSignal()}
-      className="animate-toast-in w-full min-h-[44px] text-left rounded-md border border-accent-cyan/70 bg-accent-cyan/15 hover:bg-accent-cyan/25 transition-colors p-2.5 cursor-pointer overflow-hidden relative"
+      className="animate-toast-in w-full min-h-[44px] text-left rounded-sm border border-accent-cyan/70 bg-accent-cyan/15 hover:bg-accent-cyan/25 transition-colors p-2.5 cursor-pointer overflow-hidden relative"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -36,7 +36,7 @@ export function SignalToast() {
         <span>Tap to decrypt packet</span>
         <span className="font-mono text-accent-cyan">{rewardHint}</span>
       </div>
-      <div className="mt-1.5 h-1 w-full bg-bg-root rounded-full overflow-hidden">
+      <div className="mt-1.5 h-1 w-full bg-bg-root rounded-xs overflow-hidden">
         <div
           className="h-full bg-accent-cyan transition-[width] duration-100"
           style={{ width: `${pct}%` }}

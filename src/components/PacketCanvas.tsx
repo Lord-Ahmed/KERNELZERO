@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
-import { getHeatParams } from '../engine/math';
+import { getHeatParams, isRedlineActive } from '../engine/math';
 
 interface Packet {
   x: number;
@@ -17,7 +18,16 @@ const COLORS_THROTTLE = ['#EF4444', '#991B1B', '#475569'];
 
 export function PacketCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const reducedMotionSetting = useGameStore((s) => s.settings.reducedMotion);
+  const { reducedMotionSetting, isThrottled, redlineActive, fluxOn, unlockedAct } =
+    useGameStore(
+      useShallow((s) => ({
+        reducedMotionSetting: s.settings.reducedMotion,
+        isThrottled: s.isThrottled,
+        redlineActive: isRedlineActive(s),
+        fluxOn: s.fluxActive && s.fluxSeconds > 0,
+        unlockedAct: s.unlockedAct,
+      })),
+    );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -156,10 +166,31 @@ export function PacketCanvas() {
       aria-hidden="true"
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
-      <div className="pointer-events-none absolute inset-y-0 left-2 flex items-center">
-        <span className="font-mono text-[10px] tracking-widest text-text-muted/60 uppercase">
-          NET::STREAM
-        </span>
+      <div className="pointer-events-none absolute inset-0 px-2.5 sm:px-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono text-[10px] font-bold tracking-widest text-accent-cyan/80 uppercase shrink-0">
+            NET::STREAM
+          </span>
+          <span className="hidden sm:inline font-mono text-[10px] text-text-muted/70 uppercase truncate">
+            TUNNEL: AES-256 · ACT_0{unlockedAct}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 font-mono text-[10px] font-bold tracking-wider uppercase shrink-0">
+          {fluxOn && (
+            <span className="text-accent-amber">2× FLUX</span>
+          )}
+          <span
+            className={
+              isThrottled
+                ? 'text-accent-red'
+                : redlineActive
+                  ? 'text-accent-amber'
+                  : 'text-accent-emerald/85'
+            }
+          >
+            {isThrottled ? 'THROTTLED' : redlineActive ? 'REDLINE ACTIVE' : 'STREAM: NOMINAL'}
+          </span>
+        </div>
       </div>
     </div>
   );

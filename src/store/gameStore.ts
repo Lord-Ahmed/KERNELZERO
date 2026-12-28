@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { D, formatBytes } from '../engine/decimal';
+import { D, Decimal, formatBytes } from '../engine/decimal';
 import {
   createEmptyAchievements,
   createEmptyCronRecord,
@@ -11,8 +11,8 @@ import {
   createInitialState,
   formatLogTimestamp,
 } from '../engine/defaults';
-import { GENERATORS, GENERATOR_MAP } from '../engine/data/generators';
-import { UPGRADE_MAP } from '../engine/data/upgrades';
+import { GENERATOR_MAP } from '../engine/data/generators';
+import { UPGRADES, UPGRADE_MAP } from '../engine/data/upgrades';
 import { TARGETS, TARGET_MAP } from '../engine/data/targets';
 import { CRON_TIERS, SHARD_ITEM_MAP } from '../engine/data/shardShop';
 import { KERNEL_NODE_MAP, isKernelNodeUnlocked } from '../engine/data/kernelTree';
@@ -90,9 +90,17 @@ function evaluateAchievements(
   state: GameState,
   existingToasts: AchievementToast[],
 ): AchievementToast[] {
-  const newToasts = [...existingToasts];
+  let newToasts: AchievementToast[] | null = null;
+  let achCloned = false;
   for (const ach of ACHIEVEMENTS) {
     if (!state.achievements[ach.id] && ach.check(state)) {
+      if (!achCloned) {
+        state.achievements = { ...state.achievements };
+        achCloned = true;
+      }
+      if (!newToasts) {
+        newToasts = [...existingToasts];
+      }
       state.achievements[ach.id] = true;
       appendLogInPlace(state, `[ACHIEVEMENT] ${ach.title} unlocked.`, 'ok');
       newToasts.push({
@@ -102,7 +110,7 @@ function evaluateAchievements(
       });
     }
   }
-  return newToasts.slice(-4);
+  return newToasts ? newToasts.slice(-4) : existingToasts;
 }
 
 function nextRandomSignalDelay(): number {
@@ -160,6 +168,8 @@ export interface GameStore extends GameState {
   breachOpen: boolean;
   achievementsOpen: boolean;
   settingsOpen: boolean;
+  telemetryOpen: boolean;
+  manualOpen: boolean;
   reconnectReport: OfflineReport | null;
   achievementToasts: AchievementToast[];
 
@@ -174,6 +184,7 @@ export interface GameStore extends GameState {
 
   buyGenerator: (id: GeneratorId) => boolean;
   buyUpgrade: (id: UpgradeId) => boolean;
+  buyAllAffordableUpgrades: () => number;
   selectTarget: (id: TargetId) => boolean;
   buyShardItem: (id: ShardItemId) => boolean;
   toggleCron: (tier: CronTier) => void;
@@ -190,6 +201,8 @@ export interface GameStore extends GameState {
   setBreachOpen: (open: boolean) => void;
   setAchievementsOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setTelemetryOpen: (open: boolean) => void;
+  setManualOpen: (open: boolean) => void;
   dismissReconnectReport: () => void;
   dismissAchievementToast: (id: string) => void;
   dismissSingularityModal: () => void;
@@ -252,6 +265,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   breachOpen: false,
   achievementsOpen: false,
   settingsOpen: false,
+  telemetryOpen: false,
+  manualOpen: false,
   reconnectReport: null,
   achievementToasts: [],
 
@@ -338,17 +353,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const prevAchToasts = current.achievementToasts;
 
     const s = extractGameState(current);
-    // Shallow clone mutable nested containers we touch
-    s.generators = Object.fromEntries(
-      GENERATORS.map((g) => [g.id, { ...s.generators[g.id] }]),
-    ) as GameState['generators'];
-    s.targets = Object.fromEntries(
-      TARGETS.map((t) => [t.id, { ...s.targets[t.id] }]),
-    ) as GameState['targets'];
-    s.cronTimers = { ...s.cronTimers };
-    s.achievements = { ...s.achievements };
+    // Only clone stats upfront (totalPlaySec always updates);
+    // generators, targets, cronTimers, achievements, and logs are cloned lazily on mutation.
     s.stats = { ...s.stats };
-    s.logs = [...s.logs];
 
     // Overclock Flux consumption (2× simulation speed)
     let simDt = dtReal;
@@ -380,6 +387,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     // Heat cooling & throttle/scrubber
+    let stateMutatedAfterProd = false;
     const heatParams = getHeatParams(s);
     if (s.heat > 0) {
       s.heat = Math.max(0, s.heat - heatParams.heatCoolPerSec * simDt);
@@ -418,6 +426,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     // Passive production
     const prod = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, prod.totalBps);
     const earned = prod.totalBps.mul(simDt);
     if (earned.gt(0)) {
       s.bytes = s.bytes.add(earned);
@@ -452,13 +461,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
         if (s.botnetTimer >= BOTNET_INTERVAL_SEC) {
           const cycles = Math.floor(s.botnetTimer / BOTNET_INTERVAL_SEC);
           s.botnetTimer -= cycles * BOTNET_INTERVAL_SEC;
-          s.generators.macro.freeCount += botnetCount * cycles;
+          s.generators = {
+            ...s.generators,
+            macro: {
+              ...s.generators.macro,
+              freeCount: s.generators.macro.freeCount + botnetCount * cycles,
+            },
+          };
+          stateMutatedAfterProd = true;
         }
       }
     }
 
     // Cron Auto-Buyers
-    runCronAutoBuyers(s, simDt);
+    const cronPurchases = runCronAutoBuyers(s, simDt);
+    if (cronPurchases > 0) {
+      stateMutatedAfterProd = true;
+    }
 
     // Random Zero-Day Signals (Act III+)
     if (s.unlockedAct >= 3) {
@@ -495,6 +514,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const nextToasts = evaluateAchievements(s, prevAchToasts);
     if (nextToasts.length > prevAchToasts.length) {
       synth.playPrestige();
+      stateMutatedAfterProd = true;
+    }
+
+    if (stateMutatedAfterProd) {
+      const postProd = computeProduction(s);
+      s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
     }
 
     set({
@@ -506,12 +531,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   injectPayload: () => {
     const current = get();
     const s = extractGameState(current);
-    s.targets = Object.fromEntries(
-      TARGETS.map((t) => [t.id, { ...s.targets[t.id] }]),
-    ) as GameState['targets'];
-    s.achievements = { ...s.achievements };
     s.stats = { ...s.stats };
-    s.logs = [...s.logs];
 
     const prod = computeProduction(s);
     const gained = prod.clickPower;
@@ -591,6 +611,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       synth.playPrestige();
     }
 
+    const postProd = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
+
     set({
       ...s,
       achievementToasts: nextToasts,
@@ -606,9 +629,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   flushLogs: () => {
     const current = get();
     const s = extractGameState(current);
-    s.achievements = { ...s.achievements };
     s.stats = { ...s.stats };
-    s.logs = [...s.logs];
 
     const wasThrottled = s.isThrottled;
     s.heat = Math.max(0, s.heat - FLUSH_HEAT_DROP);
@@ -643,6 +664,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    const postProd = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
+
     set({
       ...s,
       achievementToasts: nextToasts,
@@ -665,8 +689,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
       },
     };
     s.bytes = s.bytes.sub(cost);
-    s.achievements = { ...s.achievements };
-    s.logs = [...s.logs];
 
     const def = GENERATOR_MAP[id];
     appendLogInPlace(
@@ -679,6 +701,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
     if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
 
     set({ ...s, achievementToasts: nextToasts });
     return true;
@@ -694,16 +719,72 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const s = extractGameState(current);
     s.bytes = s.bytes.sub(cost);
     s.upgrades = { ...s.upgrades, [id]: true };
-    s.achievements = { ...s.achievements };
-    s.logs = [...s.logs];
 
     appendLogInPlace(s, `[RESEARCH] Compiled ${def.label} (${def.effectLabel}).`, 'ok');
     synth.playBuy();
     hapticsAdapter.tap();
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
+
     set({ ...s, achievementToasts: nextToasts });
     return true;
+  },
+
+  buyAllAffordableUpgrades: () => {
+    const current = get();
+    const sorted = [...UPGRADES].sort((a, b) => a.cost - b.cost);
+    let remainingBytes = current.bytes;
+    let spent = D(0);
+    let count = 0;
+    let lastSingle: (typeof UPGRADES)[number] | null = null;
+    const nextUpgrades = { ...current.upgrades };
+
+    for (const u of sorted) {
+      if (nextUpgrades[u.id]) continue;
+      const cost = D(u.cost);
+      if (remainingBytes.gte(cost)) {
+        remainingBytes = remainingBytes.sub(cost);
+        spent = spent.add(cost);
+        nextUpgrades[u.id] = true;
+        count += 1;
+        lastSingle = u;
+      }
+    }
+
+    if (count === 0) return 0;
+
+    const s = extractGameState(current);
+    s.bytes = remainingBytes;
+    s.upgrades = nextUpgrades;
+
+    if (count === 1 && lastSingle) {
+      appendLogInPlace(
+        s,
+        `[RESEARCH] Compiled ${lastSingle.label} (${lastSingle.effectLabel}).`,
+        'ok',
+      );
+    } else {
+      appendLogInPlace(
+        s,
+        `[RESEARCH] Batch compiled ${count} exploits (${formatBytes(spent)}).`,
+        'ok',
+      );
+    }
+    synth.playBuy();
+    hapticsAdapter.tap();
+
+    const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
+
+    set({ ...s, achievementToasts: nextToasts });
+    return count;
   },
 
   selectTarget: (id) => {
@@ -713,7 +794,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const s = extractGameState(current);
     s.activeTargetId = id;
-    s.logs = [...s.logs];
     appendLogInPlace(s, `[TARGET] Switched attack vector to ${TARGET_MAP[id].host}.`, 'cyan');
     synth.playClick(20);
     hapticsAdapter.tap();
@@ -732,8 +812,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
     s.shardItems = { ...s.shardItems, [id]: true };
     s.permanentCrons = { ...s.permanentCrons };
     s.cronEnabled = { ...s.cronEnabled };
-    s.achievements = { ...s.achievements };
-    s.logs = [...s.logs];
 
     if (CRON_TIERS.includes(id as CronTier)) {
       const tier = id as CronTier;
@@ -749,6 +827,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
     if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
 
     set({ ...s, achievementToasts: nextToasts });
     return true;
@@ -775,8 +856,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const s = extractGameState(current);
     s.factions = [...s.factions, id];
-    s.achievements = { ...s.achievements };
-    s.logs = [...s.logs];
 
     const def = FACTION_MAP[id];
     appendLogInPlace(s, `[FACTION] Aligned with ${def.label} (${def.tagline}).`, 'cyan');
@@ -785,6 +864,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
     if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
 
     set({ ...s, achievementToasts: nextToasts });
     return true;
@@ -801,8 +883,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
     s.rootTokens -= def.cost;
     s.kernelNodes = { ...s.kernelNodes, [id]: true };
     s.permanentCrons = { ...s.permanentCrons };
-    s.achievements = { ...s.achievements };
-    s.logs = [...s.logs];
 
     // If Immutable Cron is purchased now, immediately persist any already-owned crons
     if (id === 'k_persist') {
@@ -823,6 +903,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     hapticsAdapter.heavy();
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    const postProd = computeProduction(s);
+    s.stats = { ...s.stats, maxBps: Decimal.max(s.stats.maxBps, postProd.totalBps) };
+
     set({ ...s, achievementToasts: nextToasts });
     return true;
   },
@@ -946,6 +1029,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     hapticsAdapter.success();
 
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    const postProd = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
+
     set({ ...s, achievementToasts: nextToasts });
     return message;
   },
@@ -953,9 +1039,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   completeBreach: (solvedDaemons, failed) => {
     const current = get();
     const s = extractGameState(current);
-    s.achievements = { ...s.achievements };
     s.stats = { ...s.stats };
-    s.logs = [...s.logs];
 
     const solvedCount = solvedDaemons.length;
     let totalShards = 0;
@@ -1019,6 +1103,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const nextToasts = evaluateAchievements(s, current.achievementToasts);
     if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
 
+    const postProd = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
+
     set({ ...s, achievementToasts: nextToasts });
     return {
       solvedDaemons,
@@ -1034,6 +1121,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setBreachOpen: (breachOpen) => set({ breachOpen }),
   setAchievementsOpen: (achievementsOpen) => set({ achievementsOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setTelemetryOpen: (telemetryOpen) => set({ telemetryOpen }),
+  setManualOpen: (manualOpen) => set({ manualOpen }),
   dismissReconnectReport: () => set({ reconnectReport: null }),
   dismissAchievementToast: (id) =>
     set((s) => ({
@@ -1095,6 +1184,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       breachOpen: false,
       achievementsOpen: false,
       settingsOpen: false,
+      telemetryOpen: false,
+      manualOpen: false,
       reconnectReport: null,
       achievementToasts: [],
     });

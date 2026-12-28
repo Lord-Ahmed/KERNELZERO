@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Clock, Cpu, X } from 'lucide-react';
+import { Check, Clock, Cpu, Crosshair, X } from 'lucide-react';
 import { useGameStore, type BreachOutcome } from '../store/gameStore';
 import {
   evaluateBreachBuffer,
@@ -113,18 +113,19 @@ export function BreachModal() {
   };
 
   const selectingColumn = selectedPath.length % 2 === 1;
+  const lastCell = selectedPath.length > 0 ? selectedPath[selectedPath.length - 1] : null;
   const activeAxisIdx =
     selectedPath.length === 0
       ? 0
       : selectingColumn
-        ? selectedPath[selectedPath.length - 1].col
-        : selectedPath[selectedPath.length - 1].row;
+        ? lastCell!.col
+        : lastCell!.row;
 
   return (
     <ModalDialog
       open={breachOpen}
       onClose={handleClose}
-      title="BREACH MATRIX // HEX PROTOCOL"
+      title="BREACH MATRIX // 4×4 HEX PROTOCOL"
       subtitle={
         puzzle
           ? `Alternate ROW → COL · Buffer ${puzzle.bufferSize} slots · Timer starts on 1st click`
@@ -136,43 +137,37 @@ export function BreachModal() {
       {puzzle && (
         <div className="flex flex-col gap-3">
           {/* Status bar: Timer + Buffer */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-hairline bg-bg-root p-2.5">
-            <div className="flex items-center gap-1.5 font-mono tabular-nums text-xs font-bold">
-              <Clock
-                className={`w-4 h-4 ${
-                  !started
-                    ? 'text-text-muted'
-                    : timeLeft < 5
-                      ? 'text-accent-red'
-                      : 'text-accent-cyan'
-                }`}
-              />
-              <span
-                className={
-                  !started
-                    ? 'text-text-muted'
-                    : timeLeft < 5
-                      ? 'text-accent-red'
-                      : 'text-text-primary'
-                }
-              >
-                {started ? `${timeLeft.toFixed(1)}s` : `${puzzle.timerSec.toFixed(1)}s (READY)`}
+          <div className="bracket-panel flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-bg-root p-2.5">
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xs border font-mono tabular-nums text-xs font-bold ${
+                !started
+                  ? 'border-border-hairline bg-bg-card text-text-muted'
+                  : timeLeft < 5
+                    ? 'border-accent-red/60 bg-accent-red/15 text-accent-red'
+                    : 'border-accent-cyan/50 bg-accent-cyan/10 text-accent-cyan'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {started ? `${timeLeft.toFixed(1)}s` : `${puzzle.timerSec.toFixed(1)}s · READY`}
               </span>
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="font-mono text-[10px] text-text-muted uppercase mr-1">
-                Buffer:
+              <span className="font-mono text-[10px] text-text-muted uppercase mr-0.5 tabular-nums">
+                Buffer ({bufferCodes.length}/{puzzle.bufferSize})
               </span>
               {Array.from({ length: puzzle.bufferSize }).map((_, idx) => {
                 const code = bufferCodes[idx];
                 return (
                   <div
                     key={idx}
-                    className={`w-9 h-8 rounded border font-mono text-xs font-bold flex items-center justify-center ${
+                    className={`w-9 h-8 rounded-xs border font-mono text-xs font-bold flex items-center justify-center ${
                       code
                         ? 'border-accent-cyan bg-accent-cyan/20 text-accent-cyan'
-                        : 'border-border-hairline bg-bg-card text-text-muted'
+                        : idx === bufferCodes.length && !outcome
+                          ? 'border-border-active bg-bg-elevated text-text-muted'
+                          : 'border-border-hairline bg-bg-card text-text-muted'
                     }`}
                   >
                     {code ?? '--'}
@@ -182,66 +177,130 @@ export function BreachModal() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-3 items-start">
-            {/* 4×4 Hex Matrix */}
+          <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] gap-3 items-start">
+            {/* 4×4 Hex Matrix with Row/Column Crosshairs */}
             <div className="flex flex-col items-center gap-1.5">
-              <div className="font-mono text-[10px] uppercase tracking-wider text-accent-cyan">
-                {outcome
-                  ? 'SEQUENCE COMPLETE'
-                  : selectingColumn
-                    ? `SELECT FROM COLUMN ${activeAxisIdx + 1}`
-                    : `SELECT FROM ROW ${activeAxisIdx + 1}`}
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-accent-cyan">
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>
+                  {outcome
+                    ? 'SEQUENCE COMPLETE'
+                    : selectingColumn
+                      ? `ACTIVE AXIS: COLUMN 0${activeAxisIdx + 1}`
+                      : `ACTIVE AXIS: ROW 0${activeAxisIdx + 1}`}
+                </span>
               </div>
-              <div
-                className="grid grid-cols-4 gap-1.5 p-2 rounded-lg border border-border-hairline bg-bg-root"
-                role="grid"
-                aria-label="Breach Matrix 4 by 4 grid"
-              >
-                {puzzle.grid.map((row, r) =>
-                  row.map((code, c) => {
-                    const isUsed = selectedPath.some((p) => p.row === r && p.col === c);
-                    const isValid = !outcome && isValidNextCell(selectedPath, r, c);
-                    const inActiveAxis =
-                      !outcome && (selectingColumn ? c === activeAxisIdx : r === activeAxisIdx);
 
+              <div className="bracket-panel rounded-sm border border-border-hairline bg-bg-root p-2.5">
+                {/* Column Crosshair Header */}
+                <div className="grid grid-cols-[20px_repeat(4,minmax(0,1fr))] gap-1.5 mb-1.5 items-center">
+                  <span className="font-mono text-[9px] text-slate-600 text-center">::</span>
+                  {[0, 1, 2, 3].map((cIdx) => {
+                    const isActiveCol = !outcome && selectingColumn && activeAxisIdx === cIdx;
+                    const isPrevCol = !outcome && !selectingColumn && lastCell?.col === cIdx;
                     return (
-                      <button
-                        key={`${r}-${c}`}
-                        type="button"
-                        onClick={() => handleCellClick(r, c)}
-                        disabled={!isValid}
-                        aria-label={`Row ${r + 1} Column ${c + 1} code ${code}`}
-                        className={`w-14 h-12 sm:w-16 sm:h-13 rounded-md border font-mono text-sm font-bold transition-all cursor-pointer disabled:cursor-not-allowed ${
-                          isUsed
-                            ? 'border-border-hairline bg-slate-900 text-slate-600 line-through'
-                            : isValid
-                              ? 'border-accent-cyan bg-accent-cyan/15 hover:bg-accent-cyan/30 text-text-primary active:scale-95'
-                              : inActiveAxis
-                                ? 'border-border-hairline bg-bg-elevated text-text-muted'
-                                : 'border-border-hairline/50 bg-bg-card/50 text-text-muted/60'
+                      <div
+                        key={cIdx}
+                        className={`text-center font-mono text-[10px] font-bold py-0.5 rounded-xs ${
+                          isActiveCol
+                            ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/50'
+                            : isPrevCol
+                              ? 'text-text-muted bg-bg-elevated/80'
+                              : 'text-slate-600'
                         }`}
                       >
-                        {code}
-                      </button>
+                        C{cIdx + 1}
+                      </div>
                     );
-                  }),
-                )}
+                  })}
+                </div>
+
+                {/* Matrix Rows */}
+                <div
+                  className="flex flex-col gap-1.5"
+                  role="grid"
+                  aria-label="Breach Matrix 4 by 4 grid"
+                >
+                  {puzzle.grid.map((row, r) => {
+                    const isActiveRow = !outcome && !selectingColumn && activeAxisIdx === r;
+                    const isPrevRow = !outcome && selectingColumn && lastCell?.row === r;
+                    return (
+                      <div
+                        key={r}
+                        role="row"
+                        className="grid grid-cols-[20px_repeat(4,minmax(0,1fr))] gap-1.5 items-center"
+                      >
+                        {/* Row Crosshair Indicator */}
+                        <div
+                          className={`text-center font-mono text-[10px] font-bold py-1 rounded-xs ${
+                            isActiveRow
+                              ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/50'
+                              : isPrevRow
+                                ? 'text-text-muted bg-bg-elevated/80'
+                                : 'text-slate-600'
+                          }`}
+                        >
+                          R{r + 1}
+                        </div>
+
+                        {row.map((code, c) => {
+                          const isUsed = selectedPath.some((p) => p.row === r && p.col === c);
+                          const isLastPicked = lastCell?.row === r && lastCell?.col === c;
+                          const isValid = !outcome && isValidNextCell(selectedPath, r, c);
+                          const inActiveAxis =
+                            !outcome && (selectingColumn ? c === activeAxisIdx : r === activeAxisIdx);
+                          const inCrosshairTrail =
+                            !outcome &&
+                            lastCell !== null &&
+                            (selectingColumn ? r === lastCell.row : c === lastCell.col);
+
+                          return (
+                            <button
+                              key={`${r}-${c}`}
+                              type="button"
+                              onClick={() => handleCellClick(r, c)}
+                              disabled={!isValid}
+                              aria-label={`Row ${r + 1} Column ${c + 1} code ${code}`}
+                              className={`min-w-[48px] min-h-[48px] w-13 h-12 sm:w-14 sm:h-12 rounded-xs border font-mono text-sm font-bold transition-all cursor-pointer disabled:cursor-not-allowed ${
+                                isLastPicked
+                                  ? 'border-accent-cyan bg-accent-cyan text-bg-root shadow-[0_0_12px_rgba(6,182,212,0.45)]'
+                                  : isUsed
+                                    ? 'border-border-hairline bg-slate-900/90 text-slate-600 line-through'
+                                    : isValid
+                                      ? 'border-accent-cyan bg-accent-cyan/15 hover:bg-accent-cyan/30 text-accent-cyan active:scale-95'
+                                      : inActiveAxis
+                                        ? 'border-border-active bg-bg-elevated text-text-primary'
+                                        : inCrosshairTrail
+                                          ? 'border-border-hairline bg-bg-elevated/50 text-text-muted'
+                                          : 'border-border-hairline/70 bg-bg-card/60 text-text-muted/65'
+                              }`}
+                            >
+                              {code}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
             {/* Daemons list */}
             <div className="flex flex-col gap-2">
               <div className="font-mono text-[10px] uppercase tracking-wider text-text-muted flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5" />
+                <Cpu className="w-3.5 h-3.5 text-accent-cyan" />
                 <span>DAEMON SEQUENCES TO UPLOAD</span>
               </div>
               {puzzle.daemons.map((d, idx) => {
                 const solved = daemonStatus[idx];
-                const matchLen = solved ? d.sequence.length : getDaemonMatchProgress(bufferCodes, d.sequence);
+                const matchLen = solved
+                  ? d.sequence.length
+                  : getDaemonMatchProgress(bufferCodes, d.sequence);
                 return (
                   <div
                     key={d.id}
-                    className={`rounded-md border p-2.5 flex flex-col gap-1.5 ${
+                    className={`rounded-sm border p-2.5 flex flex-col gap-1.5 ${
                       solved
                         ? 'border-accent-emerald/60 bg-accent-emerald/15'
                         : 'border-border-hairline bg-bg-root'
@@ -252,7 +311,7 @@ export function BreachModal() {
                         {solved && <Check className="w-3.5 h-3.5 text-accent-emerald" />}
                         {d.label}
                       </span>
-                      <span className="font-mono text-[10px] text-accent-cyan">
+                      <span className="font-mono text-[10px] text-accent-cyan tabular-nums">
                         {d.rewardText}
                       </span>
                     </div>
@@ -262,7 +321,7 @@ export function BreachModal() {
                         return (
                           <span
                             key={sIdx}
-                            className={`px-2 py-0.5 rounded font-mono text-xs font-bold border ${
+                            className={`px-2 py-0.5 rounded-xs font-mono text-xs font-bold border ${
                               solved
                                 ? 'border-accent-emerald/60 bg-accent-emerald/20 text-accent-emerald'
                                 : hit
@@ -282,7 +341,7 @@ export function BreachModal() {
               {/* Outcome Summary */}
               {outcome && (
                 <div
-                  className={`rounded-md border p-3 mt-1 flex flex-col gap-2 ${
+                  className={`rounded-sm border p-3 mt-1 flex flex-col gap-2 ${
                     outcome.failed
                       ? 'border-accent-amber/50 bg-accent-amber/10'
                       : 'border-accent-emerald/60 bg-accent-emerald/15'
@@ -315,11 +374,21 @@ export function BreachModal() {
                   <button
                     type="button"
                     onClick={() => setBreachOpen(false)}
-                    className="min-h-[44px] w-full rounded-md border border-accent-cyan bg-accent-cyan/20 hover:bg-accent-cyan/30 font-mono text-xs font-bold text-text-primary cursor-pointer"
+                    className="min-h-[44px] w-full rounded-sm border border-accent-cyan bg-accent-cyan/20 hover:bg-accent-cyan/30 font-mono text-xs font-bold text-text-primary cursor-pointer"
                   >
                     CLOSE MATRIX
                   </button>
                 </div>
+              )}
+
+              {!outcome && (
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="min-h-[44px] w-full rounded-sm border border-border-active bg-bg-elevated hover:border-slate-500 font-mono text-[11px] font-bold text-text-muted hover:text-text-primary uppercase tracking-wider cursor-pointer"
+                >
+                  {started ? 'ABORT BREACH (30s COOLDOWN)' : 'CANCEL BREACH'}
+                </button>
               )}
             </div>
           </div>

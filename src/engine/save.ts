@@ -20,7 +20,7 @@ import type {
   ZeroDaySignal,
 } from './types';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 interface SerializedGenerator {
   boughtCount: number;
@@ -32,7 +32,19 @@ interface SerializedTarget {
   currentDamage: string;
 }
 
-export interface SerializedSaveV1 {
+export interface SerializedStats {
+  totalClicks: number;
+  totalBreaches: number;
+  perfectBreaches: number;
+  ghostEvasions: number;
+  redlineReached: boolean;
+  signalsClaimed: number;
+  startedAt: number;
+  totalPlaySec: number;
+  maxBps: string;
+}
+
+export interface SerializedSave {
   version: typeof SAVE_VERSION;
   bytes: string;
   runBytes: string;
@@ -69,16 +81,18 @@ export interface SerializedSaveV1 {
   nextSignalSec: number;
   singularityCompleted: boolean;
   singularityModalShown: boolean;
-  stats: GameState['stats'];
+  stats: SerializedStats;
   logs: TerminalLogEntry[];
   nextLogId: number;
   lastSavedAt: number;
   settings: GameState['settings'];
 }
 
+export type SerializedSaveV1 = SerializedSave;
+
 interface Base64Envelope {
   v: number;
-  d: SerializedSaveV1;
+  d: SerializedSave;
   c: string;
 }
 
@@ -119,7 +133,7 @@ function base64ToUtf8(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function serializeState(state: GameState): SerializedSaveV1 {
+export function serializeState(state: GameState): SerializedSave {
   const generators = Object.fromEntries(
     GENERATORS.map((g) => [
       g.id,
@@ -177,7 +191,17 @@ export function serializeState(state: GameState): SerializedSaveV1 {
     nextSignalSec: state.nextSignalSec,
     singularityCompleted: state.singularityCompleted,
     singularityModalShown: state.singularityModalShown,
-    stats: { ...state.stats },
+    stats: {
+      totalClicks: state.stats.totalClicks,
+      totalBreaches: state.stats.totalBreaches,
+      perfectBreaches: state.stats.perfectBreaches,
+      ghostEvasions: state.stats.ghostEvasions,
+      redlineReached: state.stats.redlineReached,
+      signalsClaimed: state.stats.signalsClaimed,
+      startedAt: state.stats.startedAt,
+      totalPlaySec: state.stats.totalPlaySec,
+      maxBps: state.stats.maxBps.toString(),
+    },
     logs: state.logs.slice(-40),
     nextLogId: state.nextLogId,
     lastSavedAt: state.lastSavedAt,
@@ -195,9 +219,23 @@ export function migrateSave(raw: unknown): Record<string, unknown> | null {
     return null;
   }
 
-  // Migration pipeline hook for v0 -> v1 and future versions
+  // Migration pipeline hook for v0 -> v1
   if (version < 1) {
     obj.version = 1;
+  }
+
+  // Migration v1 -> v2: ensure stats.maxBps exists without mutating input
+  if (version < 2) {
+    if (obj.stats && typeof obj.stats === 'object' && !Array.isArray(obj.stats)) {
+      const clonedStats = { ...(obj.stats as Record<string, unknown>) };
+      if (clonedStats.maxBps === undefined) {
+        clonedStats.maxBps = '0';
+      }
+      obj.stats = clonedStats;
+    } else {
+      obj.stats = { maxBps: '0' };
+    }
+    obj.version = 2;
   }
 
   return obj;
@@ -327,8 +365,12 @@ export function deserializeState(raw: unknown): GameState | null {
   base.singularityCompleted = safeBool(migrated.singularityCompleted, base.kernelNodes.k_singul);
   base.singularityModalShown = safeBool(migrated.singularityModalShown, false);
 
-  const rawStats = migrated.stats as Partial<GameState['stats']> | undefined;
+  const rawStats = migrated.stats as Partial<SerializedStats> | undefined;
   if (rawStats && typeof rawStats === 'object') {
+    const rawMaxBps = (rawStats as Record<string, unknown>).maxBps;
+    const parsedMaxBps = D(
+      typeof rawMaxBps === 'string' || typeof rawMaxBps === 'number' ? rawMaxBps : 0,
+    );
     base.stats = {
       totalClicks: Math.floor(safeNumber(rawStats.totalClicks, 0, 0)),
       totalBreaches: Math.floor(safeNumber(rawStats.totalBreaches, 0, 0)),
@@ -338,6 +380,7 @@ export function deserializeState(raw: unknown): GameState | null {
       signalsClaimed: Math.floor(safeNumber(rawStats.signalsClaimed, 0, 0)),
       startedAt: safeNumber(rawStats.startedAt, base.stats.startedAt, 0),
       totalPlaySec: safeNumber(rawStats.totalPlaySec, 0, 0),
+      maxBps: parsedMaxBps.lt(0) ? D(0) : parsedMaxBps,
     };
   }
 

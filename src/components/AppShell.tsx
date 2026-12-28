@@ -1,4 +1,5 @@
 import { FlaskConical, Globe, Server, Shield, Skull } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
 import { FACTION_MAP } from '../engine/data/factions';
 import { computeClaimableRoot } from '../engine/math';
@@ -16,6 +17,8 @@ import { BreachModal } from './BreachModal';
 import { AchievementsModal, AchievementToastStack } from './AchievementsModal';
 import { SettingsModal } from './SettingsModal';
 import { ReconnectModal } from './ReconnectModal';
+import { TelemetryModal } from './TelemetryModal';
+import { ManualModal } from './ManualModal';
 import type { TabId } from '../engine/types';
 
 function renderTabContent(tab: TabId) {
@@ -34,14 +37,24 @@ function renderTabContent(tab: TabId) {
 }
 
 export function AppShell() {
-  const activeTab = useGameStore((s) => s.activeTab);
-  const setActiveTab = useGameStore((s) => s.setActiveTab);
-  const unlockedAct = useGameStore((s) => s.unlockedAct);
-  const researchUnlocked = useGameStore((s) => s.researchUnlocked);
-  const factions = useGameStore((s) => s.factions);
-  const reducedMotion = useGameStore((s) => s.settings.reducedMotion);
-  const claimableRoot = useGameStore((s) =>
-    computeClaimableRoot(s.lifetimeBytes, s.totalEarnedRoot),
+  const {
+    activeTab,
+    setActiveTab,
+    unlockedAct,
+    researchUnlocked,
+    factions,
+    reducedMotion,
+    claimableRoot,
+  } = useGameStore(
+    useShallow((s) => ({
+      activeTab: s.activeTab,
+      setActiveTab: s.setActiveTab,
+      unlockedAct: s.unlockedAct,
+      researchUnlocked: s.researchUnlocked,
+      factions: s.factions,
+      reducedMotion: s.settings.reducedMotion,
+      claimableRoot: computeClaimableRoot(s.lifetimeBytes, s.totalEarnedRoot),
+    })),
   );
 
   // Desktop center column tabs (NETWORK sits in right rail on desktop >= 1024px)
@@ -79,22 +92,22 @@ export function AppShell() {
 
   return (
     <div
-      className="app-shell terminal-grid-bg"
+      className="app-shell terminal-grid-bg overflow-x-hidden"
       data-reduced-motion={reducedMotion ? 'true' : undefined}
     >
       <TopHud />
       <PacketCanvas />
 
       {/* Main Content Area — fits inside 100dvh with no double scroll */}
-      <main className="flex-1 min-h-0 w-full flex flex-col lg:grid lg:grid-cols-[minmax(300px,360px)_1fr_minmax(250px,310px)] lg:gap-3 lg:p-3 overflow-hidden">
+      <main className="flex-1 min-h-0 min-w-0 w-full flex flex-col lg:grid lg:grid-cols-[minmax(300px,360px)_1fr_minmax(250px,310px)] lg:gap-3 lg:p-3 overflow-hidden">
         {/* Desktop LEFT COLUMN: Terminal + ActionDock */}
-        <aside className="hidden lg:flex flex-col min-h-0 overflow-hidden">
+        <aside className="hidden lg:flex flex-col min-h-0 min-w-0 overflow-hidden">
           <TerminalPane />
           <ActionDock />
         </aside>
 
         {/* CENTER COLUMN (Desktop Tabs / Mobile Single Scrollable Area) */}
-        <section className="flex-1 min-h-0 flex flex-col overflow-hidden lg:rounded-lg lg:border lg:border-border-hairline lg:bg-bg-card/50">
+        <section className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden lg:rounded-sm lg:border lg:border-border-hairline lg:bg-bg-card/65">
           {/* Desktop tab bar */}
           <div
             className="hidden lg:flex items-center gap-1 px-2 pt-2 border-b border-border-hairline bg-bg-card shrink-0"
@@ -111,9 +124,9 @@ export function AppShell() {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setActiveTab(t.id)}
-                  className={`relative min-h-[44px] px-3.5 rounded-t-md border-b-2 font-mono text-[11px] font-bold tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`relative min-h-[44px] px-3.5 rounded-t-xs border-b-2 font-mono text-[11px] font-bold tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
                     isSelected
-                      ? `${t.accent} bg-bg-elevated/80`
+                      ? `${t.accent} bg-bg-elevated/90`
                       : 'border-transparent text-text-muted hover:text-text-primary'
                   }`}
                 >
@@ -131,25 +144,25 @@ export function AppShell() {
           </div>
 
           {/* Mobile compact terminal strip above active tab */}
-          <div className="lg:hidden px-2.5 pt-2 shrink-0 flex flex-col max-h-[170px] min-h-[120px]">
+          <div className="lg:hidden px-2.5 pt-2 shrink-0 flex flex-col max-h-[164px] min-h-[116px] min-w-0">
             <TerminalPane />
           </div>
 
           {/* Only scrollable region in mobile; center scroll region in desktop */}
-          <div className="scroller flex-1 min-h-0 overflow-y-auto p-2.5 lg:p-3">
+          <div className="scroller flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-2.5 lg:p-3">
             <div className="lg:hidden">{renderTabContent(activeTab)}</div>
             <div className="hidden lg:block">{renderTabContent(desktopActiveTab)}</div>
           </div>
         </section>
 
         {/* Desktop RIGHT COLUMN: Active Network Targets & Faction Status */}
-        <aside className="hidden lg:flex flex-col min-h-0 gap-3 overflow-hidden">
+        <aside className="hidden lg:flex flex-col min-h-0 min-w-0 gap-3 overflow-hidden">
           {unlockedAct >= 2 ? (
-            <div className="scroller flex-1 min-h-0 overflow-y-auto rounded-lg border border-border-hairline bg-bg-card/60 p-3">
+            <div className="bracket-panel scroller flex-1 min-h-0 overflow-y-auto rounded-sm border border-border-hairline bg-bg-card/75 p-3">
               <NetworkTab />
             </div>
           ) : (
-            <div className="rounded-lg border border-border-hairline bg-bg-card/60 p-4 flex flex-col gap-2">
+            <div className="bracket-panel rounded-sm border border-border-hairline bg-bg-card/75 p-4 flex flex-col gap-2">
               <div className="flex items-center gap-2 font-mono text-xs font-bold text-text-muted">
                 <Globe className="w-4 h-4" />
                 <span>NETWORK OFFLINE</span>
@@ -163,7 +176,7 @@ export function AppShell() {
 
           {/* Active Factions card */}
           {factions.length > 0 && (
-            <div className="shrink-0 rounded-lg border border-border-hairline bg-bg-card p-3 flex flex-col gap-2">
+            <div className="bracket-panel shrink-0 rounded-sm border border-border-hairline bg-bg-card p-3 flex flex-col gap-2">
               <div className="font-mono text-[10px] font-bold tracking-widest text-text-muted uppercase">
                 ACTIVE FACTION{factions.length > 1 ? 'S' : ''}
               </div>
@@ -173,7 +186,7 @@ export function AppShell() {
                   return (
                     <div
                       key={fid}
-                      className="rounded border px-2.5 py-1.5 flex items-center justify-between"
+                      className="rounded-xs border px-2.5 py-1.5 flex items-center justify-between"
                       style={{
                         borderColor: `${fac.accentHex}66`,
                         backgroundColor: `${fac.accentHex}14`,
@@ -207,6 +220,8 @@ export function AppShell() {
       <BreachModal />
       <AchievementsModal />
       <SettingsModal />
+      <TelemetryModal />
+      <ManualModal />
       <ReconnectModal />
       <AchievementToastStack />
     </div>

@@ -3,10 +3,38 @@
 Persistent session handoff log tracking completed work, active work, remaining tasks, and verification status.
 
 - **Repository**: https://github.com/Lord-Ahmed/KERNELZERO
-- **Status**: COMPLETE (MVP built, tested, verified in Desktop & Mobile browser, pushed to `main`)
+- **Status**: ITERATION 1 VERIFIED (Stitch UI Redesign, Telemetry, Tactical Manual, QoL & Engine Upgrades verified)
 - **Last Updated**: 2026-12-28
 
-## Phase Status
+## Iteration 1 — Complete Stitch UI Redesign & Core Telemetry/Manual/QoL Expansion
+
+- [x] **Google Stitch Design System & Reference Screens**
+  - [x] Stitch Project created: https://stitch.google.com/projects/12880550477772090509
+  - [x] `DESIGN.md` Terminal Dark intrusion-deck design tokens & typography (`JetBrains Mono` / `Inter`, `tabular-nums`, hairline borders, `>= 44×44 px` touch targets)
+  - [x] 5 full redesign screens generated & aligned: `Desktop Command Center - Nodes`, `Mobile Thumb-Zone Command`, `Research Compiler & Darknet`, `Kernel Tree & Wipe Reboot`, `Modals - Breach Matrix & Telemetry`
+- [x] **Terminal Dark Cyberdeck UI Redesign (`src/components/`, `src/index.css`, `index.html`)**
+  - [x] Layout & Shell: `AppShell`, `TopHud` (interactive Rate telemetry trigger & `?` Tactical Manual button), `PacketCanvas` (`NET::STREAM`), `TerminalPane`, `ActionDock`, `BottomNav`, inline SVG favicon (`index.html`), Terminal Dark surface & crosshair utilities (`src/index.css`)
+  - [x] Tab Modules:
+    - `GeneratorsTab`: per-unit BPS, total generator BPS, share %, milestone progress bar + 6 milestone pips (`10, 25, 50, 100, 150, 200`), `>= 44×44 px` buy-mode (`1×, 10×, 25×, NEXT, MAX`) and Cron toggle controls
+    - `UpgradesTab`: `Hide Compiled` toggle, sequential-cost `Compile All` batch compiler button, and `ALL EXPLOITS COMPILED` terminal empty state
+    - `NetworkTab`: Stitch target dossier cards (`SEC LV`, `IP`, firewall integrity meter)
+    - `DarknetTab`: refined `GHOST_NET`, `RED_LINE`, `SWARM_AI` faction cards and `0x` Shard Black Market cards
+    - `KernelTab`: visual row hierarchy connectors (`Row 1 -> Row 2 -> Row 3 -> Row 4`, violet-lit when unlocked), explicit prerequisite lock progress badges (`LOCKED · X/Y ROW Z`), and `#ROOT` progress meter
+  - [x] Native `<dialog>` Modals: `BreachModal` (row/column directional crosshairs), `TelemetryModal` (full multiplicative BPS/click breakdown & run/lifetime stats), `ManualModal` (interactive 5-section Tactical Field Guide), `AchievementsModal` (closed-state zero-subscription isolation & `>= 44×44 px` toast dismiss), `SettingsModal` (Telemetry & Manual quick links), `ReconnectModal`
+- [x] **Engine & Store Upgrades (`src/engine/`, `src/store/gameStore.ts`)**
+  - [x] `SAVE_VERSION = 2` with non-mutating v1→v2 migration preserving `> 1e350` `Decimal` exponents
+  - [x] `stats.maxBps` peak BPS tracking across `tick()`, player actions, offline simulation, and `wipeAndReboot()` persistence
+  - [x] `computeProductionBreakdown`, `unitBps` in `ProductionSnapshot`, narrow slice helpers (`computeProductionFromInput`, `computeBuyQuantityForGen`, `isTargetBreachUnlocked`, `getTargetRewardForCount`, `isRedlineActive`), and `buyAllAffordableUpgrades()`
+  - [x] Zustand v5 selector hygiene across all HUD/dock/tab/modal components + lazy cloning in `tick()` & `evaluateAchievements()`
+- [x] **Verification Status (Iteration 1)**
+  - [x] `npx tsc --noEmit` — 0 errors
+  - [x] `npm run test:run` — 4/4 files, 28/28 tests passed (`math`, `breach`, `save`, `ui`)
+  - [x] `npm run build` — clean `dist/` (`./` relative asset paths verified)
+  - [x] Live headless Chrome verification (`1280×800` desktop & `390×844` mobile) — 0 console errors, 0 failed network requests, 0 horizontal overflow
+- [ ] **Next Iteration Preview (Iteration 2)**
+  - [ ] Tactical Contracts / Bounties, Active Payload Combo & Critical Exploits, Target Security Modifiers & Breach Streak
+
+## Phase Status (MVP)
 
 - [x] **Phase 0 — Project Setup & GitHub Repo**
   - [x] `AGENTS.md` created (< 120 lines, no YAML frontmatter)

@@ -132,6 +132,7 @@ export function createInitialState(now = Date.now()): GameState {
       signalsClaimed: 0,
       startedAt: now,
       totalPlaySec: 0,
+      maxBps: D(0),
     },
 
     logs: [

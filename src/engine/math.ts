@@ -10,14 +10,25 @@ import {
 import { CRON_PAIRS, CRON_TIERS } from './data/shardShop';
 import { ACHIEVEMENTS } from './data/achievements';
 import type {
+  AchievementId,
   BuyMode,
   CronTier,
+  FactionId,
   GameState,
   GeneratorId,
+  GeneratorState,
   HeatParams,
+  HeatStateSlice,
+  KernelNodeId,
   OfflineReport,
+  ProductionBreakdown,
+  ProductionBreakdownInput,
+  ProductionInput,
   ProductionSnapshot,
+  RedlineBonusSlice,
+  ShardItemId,
   TargetId,
+  TargetState,
 } from './types';
 
 export const ROOT_THRESHOLD = 2.5e7;
@@ -35,7 +46,10 @@ export const HEAT_CLICK_BASE = 3.5;
 export const HEAT_COOL_BASE = 5.0;
 export const FLUSH_HEAT_DROP = 35;
 
-export function hasFaction(state: GameState, factionId: GameState['factions'][number]): boolean {
+export function hasFaction(
+  state: { factions: readonly FactionId[] },
+  factionId: FactionId,
+): boolean {
   return state.factions.includes(factionId);
 }
 
@@ -81,7 +95,13 @@ export function getNextMilestone(totalCount: number): {
   };
 }
 
-export function getGeneratorCostDiscount(state: GameState, genIndex: number): number {
+export function getGeneratorCostDiscount(
+  state: {
+    kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_discount'>;
+    factions: readonly FactionId[];
+  },
+  genIndex: number,
+): number {
   let mult = 1;
   if (state.kernelNodes.k_discount) {
     mult *= 0.88;
@@ -93,7 +113,14 @@ export function getGeneratorCostDiscount(state: GameState, genIndex: number): nu
   return mult;
 }
 
-export function getDerivativeSynergyMultiplier(state: GameState, genIndex: number): number {
+export function getDerivativeSynergyMultiplier(
+  state: {
+    generators: Record<GeneratorId, GeneratorState>;
+    shardItems: Pick<Record<ShardItemId, boolean>, 'deriv_link'>;
+    factions: readonly FactionId[];
+  },
+  genIndex: number,
+): number {
   // Each T4–T8 unit boosts the tier directly below it (T(n-1)), i.e. genIndex 2..6 reads upperIndex 3..7
   if (genIndex < 2 || genIndex > 6) return 1;
   const upperDef = GENERATORS[genIndex + 1];
@@ -109,7 +136,15 @@ export function getDerivativeSynergyMultiplier(state: GameState, genIndex: numbe
   return 1 + upperTotal * perUnit;
 }
 
-export function getHeatParams(state: GameState): HeatParams {
+export function getRedlineBonus(state: RedlineBonusSlice): number {
+  let redlineBonus = 0.5;
+  if (state.shardItems.proxy_2) redlineBonus += 0.15;
+  if (state.kernelNodes.k_overclk) redlineBonus += 0.35;
+  if (hasFaction(state, 'red_line')) redlineBonus += 0.25;
+  return Math.min(1.25, redlineBonus);
+}
+
+export function getHeatParams(state: HeatStateSlice): HeatParams {
   const redlineMin = hasFaction(state, 'red_line') ? 60 : 70;
   const redlineMax = hasFaction(state, 'red_line') ? 96 : 95;
 
@@ -123,11 +158,7 @@ export function getHeatParams(state: GameState): HeatParams {
   if (state.shardItems.proxy_1) coolPerSec += 2.0;
   if (state.kernelNodes.k_stealth) coolPerSec *= 1.5;
 
-  let redlineBonus = 0.5;
-  if (state.shardItems.proxy_2) redlineBonus += 0.15;
-  if (state.kernelNodes.k_overclk) redlineBonus += 0.35;
-  if (hasFaction(state, 'red_line')) redlineBonus += 0.25;
-  redlineBonus = Math.min(1.25, redlineBonus);
+  const redlineBonus = getRedlineBonus(state);
 
   const isInRedline =
     !state.isThrottled && state.heat >= redlineMin && state.heat < redlineMax;
@@ -143,22 +174,39 @@ export function getHeatParams(state: GameState): HeatParams {
   };
 }
 
+export function isRedlineActive(state: HeatStateSlice): boolean {
+  return getHeatParams(state).isInRedline;
+}
+
 export function getPrestigePassiveMultiplier(totalEarnedRoot: number): Decimal {
   return D(1 + Math.max(0, totalEarnedRoot) * 0.08);
 }
 
-export function countUnlockedAchievements(state: GameState): number {
+export function countUnlockedAchievementsMap(
+  achievements: Record<AchievementId, boolean>,
+): number {
   let count = 0;
   for (const a of ACHIEVEMENTS) {
-    if (state.achievements[a.id]) count += 1;
+    if (achievements[a.id]) count += 1;
   }
   return count;
 }
 
-export function getAchievementMultiplier(state: GameState): Decimal {
-  const count = countUnlockedAchievements(state);
-  const base = state.kernelNodes.k_quantum ? 1.08 : 1.04;
+export function countUnlockedAchievements(state: GameState): number {
+  return countUnlockedAchievementsMap(state.achievements);
+}
+
+export function getAchievementMultiplierByCount(
+  count: number,
+  hasQuantum: boolean,
+): Decimal {
+  const base = hasQuantum ? 1.08 : 1.04;
   return D(base).pow(count);
+}
+
+export function getAchievementMultiplier(state: GameState): Decimal {
+  const count = countUnlockedAchievementsMap(state.achievements);
+  return getAchievementMultiplierByCount(count, state.kernelNodes.k_quantum);
 }
 
 export function getShardMultiplier(state: GameState): number {
@@ -181,10 +229,17 @@ export function getFluxParams(state: GameState): {
   return { ratePerHourSec, maxBankSec };
 }
 
-export function isTargetUnlocked(state: GameState, targetIndex: number): boolean {
+export function isTargetBreachUnlocked(
+  targets: Record<TargetId, TargetState>,
+  targetIndex: number,
+): boolean {
   if (targetIndex <= 0) return true;
   if (targetIndex >= TARGETS.length) return false;
-  return state.targets[TARGETS[targetIndex - 1].id].breachCount >= 1;
+  return targets[TARGETS[targetIndex - 1].id].breachCount >= 1;
+}
+
+export function isTargetUnlocked(state: GameState, targetIndex: number): boolean {
+  return isTargetBreachUnlocked(state.targets, targetIndex);
 }
 
 export function getUnlockedTargetTier(state: GameState): number {
@@ -204,23 +259,31 @@ export function getTargetMaxHp(targetId: TargetId, breachCount: number): Decimal
   return D(def.baseHp).mul(D(TARGET_HP_GROWTH).pow(Math.max(0, breachCount)));
 }
 
+export function getTargetRewardForCount(
+  targetId: TargetId,
+  breachCount: number,
+  hasExploit: boolean,
+): number {
+  const def = TARGET_MAP[targetId];
+  const raw = Math.round(def.baseReward * Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)));
+  return raw * (hasExploit ? 2 : 1);
+}
+
 export function getTargetReward(
   state: GameState,
   targetId: TargetId,
   breachCount: number,
 ): number {
-  const def = TARGET_MAP[targetId];
-  const raw = Math.round(def.baseReward * Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)));
-  return raw * getShardMultiplier(state);
+  return getTargetRewardForCount(targetId, breachCount, state.kernelNodes.k_exploit);
 }
 
-export function computeProduction(state: GameState): ProductionSnapshot {
+export function computeProductionFromInput(input: ProductionInput): ProductionSnapshot {
   let allBpsUpgrades = D(1);
   let clickUpgrades = D(1);
   const genUpgradeMults: Partial<Record<GeneratorId, Decimal>> = {};
 
   for (const u of UPGRADES) {
-    if (!state.upgrades[u.id]) continue;
+    if (!input.upgrades[u.id]) continue;
     if (u.effect.kind === 'all_bps') {
       allBpsUpgrades = allBpsUpgrades.mul(u.effect.mult);
     } else if (u.effect.kind === 'click') {
@@ -231,12 +294,13 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     }
   }
 
-  const prestigeMult = getPrestigePassiveMultiplier(state.totalEarnedRoot);
-  const achMult = getAchievementMultiplier(state);
-  const bootMult = state.kernelNodes.k_boot ? 1.5 : 1;
-  const singulMult = state.kernelNodes.k_singul ? 5 : 1;
-  const breachSurgeMult = state.breachSurgeSec > 0 ? 2 : 1;
-  const signalMult = state.signalOverclockSec > 0 ? 2.5 : 1;
+  const prestigeMult = getPrestigePassiveMultiplier(input.totalEarnedRoot);
+  const achCount = countUnlockedAchievementsMap(input.achievements);
+  const achMult = getAchievementMultiplierByCount(achCount, input.kernelNodes.k_quantum);
+  const bootMult = input.kernelNodes.k_boot ? 1.5 : 1;
+  const singulMult = input.kernelNodes.k_singul ? 5 : 1;
+  const breachSurgeMult = input.breachSurgeActive ? 2 : 1;
+  const signalMult = input.signalOverclockActive ? 2.5 : 1;
 
   // Shared global multiplier (applies to BPS and click)
   const sharedGlobalMult = prestigeMult
@@ -246,11 +310,11 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     .mul(breachSurgeMult)
     .mul(signalMult);
 
-  const heatParams = getHeatParams(state);
-  const redlineMult = heatParams.redlineMult;
-  const factionPassiveMult = hasFaction(state, 'ghost_net') ? 1.4 : 1;
-  const factionClickMult = hasFaction(state, 'red_line') ? 2 : 1;
-  const throttleMult = state.isThrottled ? 0.5 : 1;
+  const redlineActive = input.redlineActive && !input.isThrottled;
+  const redlineMult = redlineActive ? 1 + getRedlineBonus(input) : 1;
+  const factionPassiveMult = hasFaction(input, 'ghost_net') ? 1.4 : 1;
+  const factionClickMult = hasFaction(input, 'red_line') ? 2 : 1;
+  const throttleMult = input.isThrottled ? 0.5 : 1;
 
   const baseGlobalBpsMult = allBpsUpgrades
     .mul(sharedGlobalMult)
@@ -261,23 +325,29 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     .mul(throttleMult);
 
   const perGenerator = {} as Record<GeneratorId, Decimal>;
+  const unitBps = {} as Record<GeneratorId, Decimal>;
   const shares = {} as Record<GeneratorId, number>;
   let baseBps = Decimal.dZero;
   let totalBps = Decimal.dZero;
 
   for (let i = 0; i < GENERATORS.length; i += 1) {
     const def = GENERATORS[i];
-    const gState = state.generators[def.id];
+    const gState = input.generators[def.id];
     const totalCount = gState.boughtCount + gState.freeCount;
+    const derivMult = getDerivativeSynergyMultiplier(input, i);
+    const upgMult = genUpgradeMults[def.id] ?? Decimal.dOne;
+
     if (totalCount <= 0) {
       perGenerator[def.id] = Decimal.dZero;
+      unitBps[def.id] = D(def.baseProd)
+        .mul(derivMult)
+        .mul(upgMult)
+        .mul(effectiveGlobalBpsMult);
       shares[def.id] = 0;
       continue;
     }
 
     const milestoneMult = getMilestoneMultiplier(totalCount);
-    const derivMult = getDerivativeSynergyMultiplier(state, i);
-    const upgMult = genUpgradeMults[def.id] ?? Decimal.dOne;
 
     const unitBase = D(def.baseProd)
       .mul(totalCount)
@@ -289,6 +359,7 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     const genEffective = unitBase.mul(effectiveGlobalBpsMult);
 
     perGenerator[def.id] = genEffective;
+    unitBps[def.id] = genEffective.div(totalCount);
     baseBps = baseBps.add(genBase);
     totalBps = totalBps.add(genEffective);
   }
@@ -309,10 +380,158 @@ export function computeProduction(state: GameState): ProductionSnapshot {
     totalBps,
     baseBps,
     perGenerator,
+    unitBps,
     shares,
     clickPower,
-    redlineActive: heatParams.isInRedline,
+    redlineActive,
     redlineMult,
+  };
+}
+
+export function computeProduction(state: GameState): ProductionSnapshot {
+  return computeProductionFromInput({
+    generators: state.generators,
+    upgrades: state.upgrades,
+    totalEarnedRoot: state.totalEarnedRoot,
+    achievements: state.achievements,
+    kernelNodes: state.kernelNodes,
+    factions: state.factions,
+    shardItems: state.shardItems,
+    isThrottled: state.isThrottled,
+    breachSurgeActive: state.breachSurgeSec > 0,
+    signalOverclockActive: state.signalOverclockSec > 0,
+    redlineActive: getHeatParams(state).isInRedline,
+  });
+}
+
+export function computeProductionBreakdown(state: ProductionBreakdownInput): ProductionBreakdown {
+  let allBpsResearchMult = D(1);
+  let clickResearchMult = D(1);
+  const genUpgradeMults: Partial<Record<GeneratorId, Decimal>> = {};
+
+  for (const u of UPGRADES) {
+    if (!state.upgrades[u.id]) continue;
+    if (u.effect.kind === 'all_bps') {
+      allBpsResearchMult = allBpsResearchMult.mul(u.effect.mult);
+    } else if (u.effect.kind === 'click') {
+      clickResearchMult = clickResearchMult.mul(u.effect.mult);
+    } else if (u.effect.kind === 'generator') {
+      const prev = genUpgradeMults[u.effect.target] ?? D(1);
+      genUpgradeMults[u.effect.target] = prev.mul(u.effect.mult);
+    }
+  }
+
+  const prestigeRootMult = getPrestigePassiveMultiplier(state.totalEarnedRoot);
+  const achievementCount = countUnlockedAchievementsMap(state.achievements);
+  const achievementMult = getAchievementMultiplierByCount(
+    achievementCount,
+    state.kernelNodes.k_quantum,
+  );
+  const kernelBootMult = state.kernelNodes.k_boot ? 1.5 : 1;
+  const kernelSingularityMult = state.kernelNodes.k_singul ? 5 : 1;
+  const breachSurgeActive = state.breachSurgeSec > 0;
+  const breachSurgeMult = breachSurgeActive ? 2 : 1;
+  const signalOverclockActive = state.signalOverclockSec > 0;
+  const signalOverclockMult = signalOverclockActive ? 2.5 : 1;
+
+  const sharedGlobalMult = prestigeRootMult
+    .mul(achievementMult)
+    .mul(kernelBootMult)
+    .mul(kernelSingularityMult)
+    .mul(breachSurgeMult)
+    .mul(signalOverclockMult);
+
+  const heatParams = getHeatParams(state);
+  const redlineActive = heatParams.isInRedline;
+  const redlineMult = heatParams.redlineMult;
+  const factionPassiveMult = hasFaction(state, 'ghost_net') ? 1.4 : 1;
+  const factionClickMult = hasFaction(state, 'red_line') ? 2 : 1;
+  const throttleActive = state.isThrottled;
+  const throttleMult = throttleActive ? 0.5 : 1;
+
+  const baseGlobalBpsMult = allBpsResearchMult
+    .mul(sharedGlobalMult)
+    .mul(factionPassiveMult);
+
+  const effectiveGlobalBpsMult = baseGlobalBpsMult
+    .mul(redlineMult)
+    .mul(throttleMult);
+
+  let rawBaseBps = Decimal.dZero;
+  let afterMilestoneBps = Decimal.dZero;
+  let afterSynergyBps = Decimal.dZero;
+  let afterGenUpgradeBps = Decimal.dZero;
+  let baseBps = Decimal.dZero;
+  let totalBps = Decimal.dZero;
+
+  for (let i = 0; i < GENERATORS.length; i += 1) {
+    const def = GENERATORS[i];
+    const gState = state.generators[def.id];
+    const totalCount = gState.boughtCount + gState.freeCount;
+    if (totalCount <= 0) continue;
+
+    const milestoneMult = getMilestoneMultiplier(totalCount);
+    const derivMult = getDerivativeSynergyMultiplier(state, i);
+    const upgMult = genUpgradeMults[def.id] ?? Decimal.dOne;
+
+    const raw = D(def.baseProd).mul(totalCount);
+    const withMs = raw.mul(milestoneMult);
+    const withSyn = withMs.mul(derivMult);
+    const withUpg = withSyn.mul(upgMult);
+
+    rawBaseBps = rawBaseBps.add(raw);
+    afterMilestoneBps = afterMilestoneBps.add(withMs);
+    afterSynergyBps = afterSynergyBps.add(withSyn);
+    afterGenUpgradeBps = afterGenUpgradeBps.add(withUpg);
+
+    baseBps = baseBps.add(withUpg.mul(baseGlobalBpsMult));
+    totalBps = totalBps.add(withUpg.mul(effectiveGlobalBpsMult));
+  }
+
+  const milestoneEffectiveMult = rawBaseBps.gt(0)
+    ? afterMilestoneBps.div(rawBaseBps).toNumber()
+    : 1;
+  const synergyEffectiveMult = afterMilestoneBps.gt(0)
+    ? afterSynergyBps.div(afterMilestoneBps).toNumber()
+    : 1;
+  const genUpgradeEffectiveMult = afterSynergyBps.gt(0)
+    ? afterGenUpgradeBps.div(afterSynergyBps)
+    : Decimal.dOne;
+
+  const flatClickPower = clickResearchMult.mul(factionClickMult).mul(sharedGlobalMult);
+  const bpsClickSynergy = totalBps.mul(0.025);
+  const clickPower = flatClickPower.add(bpsClickSynergy);
+
+  return {
+    rawBaseBps,
+    afterMilestoneBps,
+    milestoneEffectiveMult,
+    afterSynergyBps,
+    synergyEffectiveMult,
+    afterGenUpgradeBps,
+    genUpgradeEffectiveMult,
+    allBpsResearchMult,
+    clickResearchMult,
+    prestigeRootMult,
+    achievementMult,
+    achievementCount,
+    kernelBootMult,
+    kernelSingularityMult,
+    factionPassiveMult,
+    factionClickMult,
+    redlineActive,
+    redlineMult,
+    breachSurgeActive,
+    breachSurgeMult,
+    signalOverclockActive,
+    signalOverclockMult,
+    throttleActive,
+    throttleMult,
+    baseBps,
+    totalBps,
+    flatClickPower,
+    bpsClickSynergy,
+    clickPower,
   };
 }
 
@@ -333,22 +552,25 @@ export function computeGeneratorCost(
   );
 }
 
-export function computeBuyQuantity(
-  state: GameState,
+export function computeBuyQuantityForGen(
+  bytes: Decimal,
+  generators: Record<GeneratorId, GeneratorState>,
+  kernelNodes: Pick<Record<KernelNodeId, boolean>, 'k_discount'>,
+  factions: readonly FactionId[],
   genId: GeneratorId,
   buyMode: BuyMode,
 ): { count: number; cost: Decimal; affordable: boolean } {
   const def = GENERATOR_MAP[genId];
   const index = def.tier - 1;
-  const gState = state.generators[genId];
-  const discount = getGeneratorCostDiscount(state, index);
+  const gState = generators[genId];
+  const discount = getGeneratorCostDiscount({ kernelNodes, factions }, index);
 
   if (buyMode === 'MAX') {
     const affordableCount = maxBuy(
       def.baseCost,
       def.growth,
       gState.boughtCount,
-      state.bytes,
+      bytes,
       discount,
     );
     if (affordableCount <= 0) {
@@ -368,7 +590,22 @@ export function computeBuyQuantity(
   }
 
   const cost = bulkCost(def.baseCost, def.growth, gState.boughtCount, count, discount);
-  return { count, cost, affordable: state.bytes.gte(cost) };
+  return { count, cost, affordable: bytes.gte(cost) };
+}
+
+export function computeBuyQuantity(
+  state: GameState,
+  genId: GeneratorId,
+  buyMode: BuyMode,
+): { count: number; cost: Decimal; affordable: boolean } {
+  return computeBuyQuantityForGen(
+    state.bytes,
+    state.generators,
+    state.kernelNodes,
+    state.factions,
+    genId,
+    buyMode,
+  );
 }
 
 export function computeTotalRootRaw(lifetimeBytes: Decimal): Decimal {
@@ -434,11 +671,24 @@ export function applyTargetDamage(
   let breachedCount = 0;
   const breachedIds: TargetId[] = [];
   let safety = 0;
+  let targetsCloned = false;
+  const clonedTargetIds = new Set<TargetId>();
 
   while (remaining.gt(0) && safety < 50) {
     safety += 1;
     const tId = state.activeTargetId;
     const tIndex = TARGETS.findIndex((t) => t.id === tId);
+    if (!targetsCloned) {
+      state.targets = { ...state.targets };
+      targetsCloned = true;
+    }
+    if (!clonedTargetIds.has(tId)) {
+      state.targets[tId] = {
+        breachCount: state.targets[tId].breachCount,
+        currentDamage: D(state.targets[tId].currentDamage),
+      };
+      clonedTargetIds.add(tId);
+    }
     const tState = state.targets[tId];
     const maxHp = getTargetMaxHp(tId, tState.breachCount);
     const needed = maxHp.sub(tState.currentDamage);
@@ -472,8 +722,16 @@ export function applyTargetDamage(
 
 export function runCronAutoBuyers(state: GameState, dtSec: number): number {
   let purchases = 0;
+  let timersCloned = false;
+  let gensCloned = false;
+  const clonedGenIds = new Set<GeneratorId>();
+
   for (const tier of CRON_TIERS) {
     if (!isCronUnlocked(state, tier) || !state.cronEnabled[tier]) continue;
+    if (!timersCloned) {
+      state.cronTimers = { ...state.cronTimers };
+      timersCloned = true;
+    }
     state.cronTimers[tier] += dtSec;
     if (state.cronTimers[tier] < CRON_INTERVAL_SEC) continue;
 
@@ -490,6 +748,14 @@ export function runCronAutoBuyers(state: GameState, dtSec: number): number {
     for (const candidate of costs) {
       if (state.bytes.gte(candidate.cost)) {
         state.bytes = state.bytes.sub(candidate.cost);
+        if (!gensCloned) {
+          state.generators = { ...state.generators };
+          gensCloned = true;
+        }
+        if (!clonedGenIds.has(candidate.genId)) {
+          state.generators[candidate.genId] = { ...state.generators[candidate.genId] };
+          clonedGenIds.add(candidate.genId);
+        }
         state.generators[candidate.genId].boughtCount += 1;
         purchases += 1;
         break;
@@ -568,7 +834,10 @@ export function cloneGameState(state: GameState): GameState {
     kernelNodes: { ...state.kernelNodes },
     achievements: { ...state.achievements },
     activeSignal: state.activeSignal ? { ...state.activeSignal } : null,
-    stats: { ...state.stats },
+    stats: {
+      ...state.stats,
+      maxBps: D(state.stats.maxBps),
+    },
     logs: state.logs.map((l) => ({ ...l })),
     settings: { ...state.settings },
   };
@@ -647,6 +916,7 @@ export function simulateOfflineProgress(
 
     // Passive production
     const prod = computeProduction(nextState);
+    nextState.stats.maxBps = Decimal.max(nextState.stats.maxBps, prod.totalBps);
     const earned = prod.totalBps.mul(dt);
     if (earned.gt(0)) {
       nextState.bytes = nextState.bytes.add(earned);
@@ -660,6 +930,7 @@ export function simulateOfflineProgress(
     }
 
     // Self-replicating botnet (T4 spawns free T1 every 10s)
+    let genMutated = false;
     if (nextState.kernelNodes.k_swarm) {
       const botnetCount =
         nextState.generators.botnet.boughtCount + nextState.generators.botnet.freeCount;
@@ -669,15 +940,25 @@ export function simulateOfflineProgress(
           const cycles = Math.floor(nextState.botnetTimer / BOTNET_INTERVAL_SEC);
           nextState.botnetTimer -= cycles * BOTNET_INTERVAL_SEC;
           nextState.generators.macro.freeCount += botnetCount * cycles;
+          genMutated = true;
         }
       }
     }
 
     // Cron auto-buyers
-    cronPurchases += runCronAutoBuyers(nextState, dt);
+    const stepPurchases = runCronAutoBuyers(nextState, dt);
+    cronPurchases += stepPurchases;
+    if (stepPurchases > 0) {
+      genMutated = true;
+    }
 
     // Act/research unlocks
     updateProgressionUnlocks(nextState);
+
+    if (genMutated) {
+      const postProd = computeProduction(nextState);
+      nextState.stats.maxBps = Decimal.max(nextState.stats.maxBps, postProd.totalBps);
+    }
   }
 
   // Overclock Flux banking (only when away > 2 minutes)

@@ -110,7 +110,7 @@ export function ModalDialog({
       {...({ closedby: dismissable ? 'any' : 'none' } as Record<string, string>)}
     >
       <div className="flex flex-col max-h-[88dvh] w-full bg-bg-card text-text-primary">
-        <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border-hairline shrink-0">
+        <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border-hairline bg-bg-elevated/90 shrink-0">
           <div className="min-w-0">
             <h2
               id={titleId}
@@ -127,7 +127,7 @@ export function ModalDialog({
               type="button"
               onClick={() => dialogRef.current?.close()}
               aria-label="Close modal"
-              className="flex items-center justify-center w-11 h-11 rounded-md border border-border-hairline bg-bg-elevated text-text-muted hover:text-text-primary hover:border-slate-500 transition-colors shrink-0 cursor-pointer"
+              className="flex items-center justify-center min-w-[44px] min-h-[44px] w-11 h-11 rounded-sm border border-border-active bg-bg-card text-text-muted hover:text-text-primary hover:border-slate-400 transition-colors shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

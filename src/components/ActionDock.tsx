@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, Flame, ShieldAlert, Terminal, Trash2 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
-import { computeProduction, getHeatParams } from '../engine/math';
+import { computeProductionFromInput, getHeatParams, isRedlineActive } from '../engine/math';
 import { formatBytes } from '../engine/decimal';
 
 interface FloatPopup {
@@ -11,20 +12,77 @@ interface FloatPopup {
 }
 
 export function ActionDock() {
-  const unlockedAct = useGameStore((s) => s.unlockedAct);
-  const heat = useGameStore((s) => s.heat);
-  const isThrottled = useGameStore((s) => s.isThrottled);
-  const throttleRemainingSec = useGameStore((s) => s.throttleRemainingSec);
-  const breachCooldownSec = useGameStore((s) => s.breachCooldownSec);
-  const hasScrubber = useGameStore((s) => s.shardItems.scrubber);
-  const injectPayload = useGameStore((s) => s.injectPayload);
-  const flushLogs = useGameStore((s) => s.flushLogs);
-  const setBreachOpen = useGameStore((s) => s.setBreachOpen);
+  const {
+    unlockedAct,
+    heat,
+    isThrottled,
+    throttleRemainingSec,
+    breachCooldownSec,
+    hasScrubber,
+    generators,
+    upgrades,
+    totalEarnedRoot,
+    achievements,
+    kernelNodes,
+    factions,
+    shardItems,
+    breachSurgeActive,
+    signalOverclockActive,
+    redlineActive,
+    injectPayload,
+    flushLogs,
+    setBreachOpen,
+  } = useGameStore(
+    useShallow((s) => ({
+      unlockedAct: s.unlockedAct,
+      heat: s.heat,
+      isThrottled: s.isThrottled,
+      throttleRemainingSec: s.throttleRemainingSec,
+      breachCooldownSec: s.breachCooldownSec,
+      hasScrubber: s.shardItems.scrubber,
+      generators: s.generators,
+      upgrades: s.upgrades,
+      totalEarnedRoot: s.totalEarnedRoot,
+      achievements: s.achievements,
+      kernelNodes: s.kernelNodes,
+      factions: s.factions,
+      shardItems: s.shardItems,
+      breachSurgeActive: s.breachSurgeSec > 0,
+      signalOverclockActive: s.signalOverclockSec > 0,
+      redlineActive: isRedlineActive(s),
+      injectPayload: s.injectPayload,
+      flushLogs: s.flushLogs,
+      setBreachOpen: s.setBreachOpen,
+    })),
+  );
 
-  const state = useGameStore((s) => s);
   const { clickPower, redlineMin, redlineMax, redlineBonus, isInRedline } = useMemo(() => {
-    const prod = computeProduction(state);
-    const hp = getHeatParams(state);
+    const prod = computeProductionFromInput({
+      generators,
+      upgrades,
+      totalEarnedRoot,
+      achievements,
+      kernelNodes,
+      factions,
+      shardItems,
+      isThrottled,
+      breachSurgeActive,
+      signalOverclockActive,
+      redlineActive,
+    });
+    const hp = getHeatParams({
+      heat,
+      isThrottled,
+      factions,
+      shardItems: {
+        proxy_1: shardItems.proxy_1,
+        proxy_2: shardItems.proxy_2,
+      },
+      kernelNodes: {
+        k_stealth: kernelNodes.k_stealth,
+        k_overclk: kernelNodes.k_overclk,
+      },
+    });
     return {
       clickPower: prod.clickPower,
       redlineMin: hp.redlineMin,
@@ -32,7 +90,20 @@ export function ActionDock() {
       redlineBonus: hp.redlineBonus,
       isInRedline: hp.isInRedline,
     };
-  }, [state]);
+  }, [
+    generators,
+    upgrades,
+    totalEarnedRoot,
+    achievements,
+    kernelNodes,
+    factions,
+    shardItems,
+    isThrottled,
+    breachSurgeActive,
+    signalOverclockActive,
+    redlineActive,
+    heat,
+  ]);
 
   // Local high-frequency floating numbers (never stored in Zustand)
   const [popups, setPopups] = useState<FloatPopup[]>([]);
@@ -83,8 +154,8 @@ export function ActionDock() {
     <div className="w-full shrink-0 border-t lg:border-t-0 border-border-hairline bg-bg-card lg:bg-transparent px-2.5 py-2 lg:px-0 lg:py-0 lg:pt-2.5 flex flex-col gap-2">
       {/* Trace / Heat Bar (Act II+) */}
       {unlockedAct >= 2 && (
-        <div className="rounded-md border border-border-hairline bg-bg-card p-2">
-          <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="bracket-panel rounded-sm border border-border-hairline bg-bg-card p-2.5 card-elevated-edge">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               {isThrottled ? (
                 <ShieldAlert className="w-3.5 h-3.5 text-accent-red shrink-0" />
@@ -106,7 +177,7 @@ export function ActionDock() {
                   ? `THROTTLE -50% (${Math.ceil(throttleRemainingSec)}s${hasScrubber ? ' · SCRUB' : ''})`
                   : isInRedline
                     ? `REDLINE OVERCLOCK ACTIVE (+${Math.round(redlineBonus * 100)}%)`
-                    : `TRACE / HEAT · REDLINE ${redlineMin}–${redlineMax}%`}
+                    : `THERMAL // REDLINE ${redlineMin}–${redlineMax}%`}
               </span>
             </div>
             <span
@@ -121,10 +192,10 @@ export function ActionDock() {
               {heatRounded}%
             </span>
           </div>
-          <div className="relative h-2 w-full rounded-full bg-bg-root overflow-hidden">
+          <div className="relative h-2.5 w-full rounded-xs bg-bg-root border border-border-hairline overflow-hidden">
             {/* Highlighted Redline zone marker */}
             <div
-              className="absolute inset-y-0 bg-accent-amber/20 border-x border-accent-amber/50"
+              className="absolute inset-y-0 bg-accent-amber/20 border-x border-accent-amber/60"
               style={{
                 left: `${redlineMin}%`,
                 width: `${redlineMax - redlineMin}%`,
@@ -132,7 +203,7 @@ export function ActionDock() {
               aria-hidden="true"
             />
             <div
-              className={`h-full transition-[width] duration-100 ${
+              className={`relative h-full transition-[width] duration-100 ${
                 isThrottled
                   ? 'bg-accent-red'
                   : isInRedline
@@ -169,7 +240,7 @@ export function ActionDock() {
             <button
               type="button"
               onClick={handleFlush}
-              className="flex-1 min-h-[50px] rounded-md border border-accent-red bg-accent-red/20 hover:bg-accent-red/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2 font-mono text-xs sm:text-sm font-bold tracking-wider text-red-200 cursor-pointer"
+              className="flex-1 min-h-[50px] rounded-sm border border-accent-red bg-accent-red/20 hover:bg-accent-red/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2 font-mono text-xs sm:text-sm font-bold tracking-wider text-red-200 cursor-pointer"
             >
               <Trash2 className="w-4 h-4 shrink-0" />
               <span>FLUSH LOGS (-35%)</span>
@@ -178,7 +249,7 @@ export function ActionDock() {
               type="button"
               onClick={handleInject}
               title="Inject payload"
-              className="min-h-[50px] min-w-[68px] px-2.5 rounded-md border border-border-hairline bg-bg-elevated hover:border-accent-emerald/50 active:scale-[0.98] transition-all flex flex-col items-center justify-center font-mono text-[10px] font-bold text-accent-emerald cursor-pointer"
+              className="min-h-[50px] min-w-[68px] px-2.5 rounded-sm border border-border-active bg-bg-elevated hover:border-accent-emerald/50 active:scale-[0.98] transition-all flex flex-col items-center justify-center font-mono text-[10px] font-bold text-accent-emerald cursor-pointer"
             >
               <Terminal className="w-3.5 h-3.5" />
               <span className="tabular-nums">+{formatBytes(clickPower)}</span>
@@ -188,10 +259,10 @@ export function ActionDock() {
           <button
             type="button"
             onClick={handleInject}
-            className={`flex-1 min-h-[50px] rounded-md border active:scale-[0.98] transition-all flex items-center justify-center gap-2 font-mono text-xs sm:text-sm font-bold tracking-wider cursor-pointer ${
+            className={`flex-1 min-h-[50px] px-3 rounded-sm border active:scale-[0.98] transition-all flex items-center justify-center gap-2 font-mono text-xs sm:text-sm font-bold tracking-wider cursor-pointer ${
               isInRedline
                 ? 'border-accent-amber bg-accent-amber/20 hover:bg-accent-amber/30 text-amber-200'
-                : 'border-accent-emerald/70 bg-accent-emerald/15 hover:bg-accent-emerald/25 text-emerald-200'
+                : 'border-accent-emerald/75 bg-accent-emerald/15 hover:bg-accent-emerald/25 text-emerald-200'
             }`}
           >
             <Terminal className="w-4 h-4 shrink-0" />
@@ -209,7 +280,7 @@ export function ActionDock() {
             onClick={handleFlush}
             aria-label="Flush logs"
             title="Flush logs (-35% Heat)"
-            className="min-h-[50px] min-w-[48px] px-2.5 rounded-md border border-border-hairline bg-bg-elevated hover:border-accent-cyan/60 text-text-muted hover:text-accent-cyan active:scale-[0.98] transition-all flex flex-col items-center justify-center font-mono text-[10px] font-bold cursor-pointer"
+            className="min-h-[50px] min-w-[48px] px-2.5 rounded-sm border border-border-active bg-bg-elevated hover:border-accent-cyan/60 text-text-muted hover:text-accent-cyan active:scale-[0.98] transition-all flex flex-col items-center justify-center font-mono text-[10px] font-bold cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
             <span>FLUSH</span>
@@ -227,7 +298,7 @@ export function ActionDock() {
                 ? 'Open Breach Matrix minigame'
                 : `Breach cooldown ${Math.ceil(breachCooldownSec)}s`
             }
-            className={`relative min-h-[50px] min-w-[82px] px-2.5 rounded-md border font-mono text-[11px] font-bold tracking-wider flex flex-col items-center justify-center transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`relative min-h-[50px] min-w-[82px] px-2.5 rounded-sm border font-mono text-[11px] font-bold tracking-wider flex flex-col items-center justify-center transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               breachReady
                 ? 'border-accent-cyan bg-accent-cyan/15 hover:bg-accent-cyan/25 text-accent-cyan active:scale-[0.98]'
                 : 'border-border-hairline bg-bg-elevated text-text-muted'
