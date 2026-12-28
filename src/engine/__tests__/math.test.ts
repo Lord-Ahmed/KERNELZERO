@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { D, bulkCost, maxBuy, singleCost } from '../decimal';
 import { GENERATORS } from '../data/generators';
+import { advanceContractProgress, generateContractSlot } from '../data/contracts';
 import { createInitialState } from '../defaults';
 import {
+  COMBO_DURATION_SEC,
   MAX_OFFLINE_SEC,
   MAX_OFFLINE_STEPS,
   computeBuyQuantity,
@@ -10,9 +12,15 @@ import {
   computeGeneratorCost,
   computeProduction,
   computeProductionBreakdown,
+  computeTargetDamageForHit,
   computeTotalRoot,
   computeTotalRootRaw,
+  getBreachShardIceMultiplier,
+  getComboMultiplier,
+  getCritChance,
+  getCritMultiplier,
   getMilestoneMultiplier,
+  getOverclockDurationIceMultiplier,
   getRedlineBonus,
   getTargetReward,
   getTargetRewardForCount,
@@ -21,6 +29,7 @@ import {
   isTargetUnlocked,
   simulateOfflineProgress,
 } from '../math';
+import { useGameStore } from '../../store/gameStore';
 
 describe('engine/decimal & math', () => {
   it('bulkCost matches iterative manual sum for n = 1, 10, 25', () => {
@@ -261,5 +270,197 @@ describe('engine/decimal & math', () => {
     expect(getTargetRewardForCount('home_router', 1, true)).toBe(
       getTargetReward(state, 'home_router', 1),
     );
+  });
+
+  it('computes Keystroke Combo multipliers and Crit chance/multiplier accurately', () => {
+    expect(getComboMultiplier(-3)).toBe(1.0);
+    expect(getComboMultiplier(0)).toBe(1.0);
+    expect(getComboMultiplier(5)).toBeCloseTo(1.5, 9);
+    expect(getComboMultiplier(10)).toBeCloseTo(2.0, 9);
+    expect(getComboMultiplier(99)).toBeCloseTo(2.0, 9);
+
+    expect(getCritChance({ factions: [] })).toBeCloseTo(0.08, 9);
+    expect(getCritChance({ factions: ['ghost_net'] })).toBeCloseTo(0.08, 9);
+    expect(getCritChance({ factions: ['red_line'] })).toBeCloseTo(0.15, 9);
+
+    expect(getCritMultiplier('home_router')).toBeCloseTo(3.3, 9);
+    expect(getCritMultiplier('cafe_pos')).toBeCloseTo(3.0, 9);
+    expect(getCritMultiplier('global_spine')).toBeCloseTo(3.0, 9);
+  });
+
+  it('applies Target ICE security modifiers across click, redline, shards, breach, and overclock', () => {
+    // cafe_pos: +15% click dmg only
+    expect(computeTargetDamageForHit('cafe_pos', D(100), true, false).toNumber()).toBeCloseTo(115, 9);
+    expect(computeTargetDamageForHit('cafe_pos', D(100), false, false).eq(D(100))).toBe(true);
+
+    // reg_bank: +25% redline dmg (both click and passive when in Redline)
+    expect(computeTargetDamageForHit('reg_bank', D(100), false, true).eq(D(125))).toBe(true);
+    expect(computeTargetDamageForHit('reg_bank', D(100), true, true).eq(D(125))).toBe(true);
+    expect(computeTargetDamageForHit('reg_bank', D(100), true, false).eq(D(100))).toBe(true);
+
+    // Target 0x Shard ICE bonuses: indie_saas (+20%), megacorp (+25%), global_spine (+35%)
+    expect(getTargetRewardForCount('indie_saas', 0, false)).toBe(Math.round(12 * 1.2));
+    expect(getTargetRewardForCount('megacorp', 0, false)).toBe(Math.round(150 * 1.25));
+    expect(getTargetRewardForCount('global_spine', 0, false)).toBe(Math.round(900 * 1.35));
+    expect(getTargetRewardForCount('global_spine', 0, true)).toBe(Math.round(900 * 1.35) * 2);
+
+    // gov_db (+15% breach shards) & orbital_sat (+25% overclock duration)
+    expect(getBreachShardIceMultiplier('gov_db')).toBeCloseTo(1.15, 9);
+    expect(getBreachShardIceMultiplier('home_router')).toBe(1);
+    expect(getOverclockDurationIceMultiplier('orbital_sat')).toBeCloseTo(1.25, 9);
+    expect(getOverclockDurationIceMultiplier('home_router')).toBe(1);
+  });
+
+  it('injectPayload(0) triggers deterministic Crit (+0% Heat, totalCrits, combo) while injectPayload(0.99) accrues Heat', () => {
+    useGameStore.getState().hardReset();
+    useGameStore.setState({ unlockedAct: 2, heat: 10, activeTargetId: 'home_router' });
+
+    const critRes = useGameStore.getState().injectPayload(0);
+    expect(critRes.isCrit).toBe(true);
+    expect(critRes.comboCount).toBe(1);
+    const afterCrit = useGameStore.getState();
+    expect(afterCrit.heat).toBe(10); // +0% Heat on crit
+    expect(afterCrit.stats.totalCrits).toBe(1);
+    expect(afterCrit.comboCount).toBe(1);
+    expect(afterCrit.comboTimerSec).toBeCloseTo(COMBO_DURATION_SEC, 6);
+
+    const normalRes = useGameStore.getState().injectPayload(0.99);
+    expect(normalRes.isCrit).toBe(false);
+    expect(normalRes.comboCount).toBe(2);
+    const afterNormal = useGameStore.getState();
+    expect(afterNormal.heat).toBeGreaterThan(10);
+    expect(afterNormal.stats.totalCrits).toBe(1);
+  });
+
+  it('completeBreach updates Breach Streak (>=2 increment, 1 hold, 0/abort reset, cap 5) and applies +10%/stack + gov_db/orbital_sat ICE', () => {
+    useGameStore.getState().hardReset();
+    useGameStore.setState({ unlockedAct: 2, activeTargetId: 'home_router', breachStreak: 0 });
+
+    const d1 = {
+      id: 1,
+      label: 'D1_EXFIL',
+      sequence: ['1C'] as ('1C')[],
+      rewardKind: 'shards' as const,
+      rewardText: '+10 0x',
+      shardReward: 10,
+    };
+    const d2 = {
+      id: 2,
+      label: 'D2_SURGE',
+      sequence: ['55'] as ('55')[],
+      rewardKind: 'surge' as const,
+      rewardText: '30s ×2 BPS',
+      shardReward: 0,
+    };
+
+    // 1 daemon solved -> hold streak at 0
+    const r1 = useGameStore.getState().completeBreach([d1], false);
+    expect(r1.streakAfter).toBe(0);
+    expect(r1.shardsGained).toBe(10);
+
+    // Solve >=2 daemons repeatedly up to cap 5
+    for (let i = 1; i <= 6; i += 1) {
+      const res = useGameStore.getState().completeBreach([d1, d2], false);
+      expect(res.streakAfter).toBe(Math.min(5, i));
+    }
+    expect(useGameStore.getState().breachStreak).toBe(5);
+
+    // At streak 5 (1.5×) on gov_db (1.15×): Math.round(10 * 1.5 * 1.15) = 17
+    useGameStore.setState({ activeTargetId: 'gov_db' });
+    const govRes = useGameStore.getState().completeBreach([d1], false);
+    expect(govRes.streakAfter).toBe(5);
+    expect(govRes.streakMult).toBeCloseTo(1.5, 9);
+    expect(govRes.shardsGained).toBe(Math.round(10 * 1.5 * 1.15));
+
+    // On orbital_sat: Surge duration scales by 1.25× (37.5s)
+    useGameStore.setState({ activeTargetId: 'orbital_sat', breachSurgeSec: 0 });
+    useGameStore.getState().completeBreach([d2], false);
+    expect(useGameStore.getState().breachSurgeSec).toBeCloseTo(37.5, 6);
+
+    // Abort resets streak to 0
+    const abortRes = useGameStore.getState().completeBreach([], true);
+    expect(abortRes.failed).toBe(true);
+    expect(abortRes.streakAfter).toBe(0);
+    expect(useGameStore.getState().breachStreak).toBe(0);
+  });
+
+  it('handles Tactical Contracts generation, huge Decimal earn_bytes progress, claimContract, and rerollContract 45s cooldown', () => {
+    useGameStore.getState().hardReset();
+
+    // Test huge Decimal (> 1e100) earn_bytes progress without JS number overflow
+    const bigState = createInitialState();
+    bigState.generators.aicore.boughtCount = 400;
+    bigState.bytes = D('1e120');
+    const earnSlot = {
+      ...generateContractSlot(10, bigState),
+      kind: 'earn_bytes' as const,
+      targetValue: 100,
+      progress: 0,
+      targetBytes: D('1e150'),
+      progressBytes: D(0),
+      completed: false,
+    };
+    const halfProg = advanceContractProgress([earnSlot], [
+      { kind: 'earn_bytes', bytes: D('5e149') },
+    ]);
+    expect(halfProg.changed).toBe(true);
+    expect(halfProg.contracts[0].progress).toBeCloseTo(50, 3);
+    expect(halfProg.contracts[0].completed).toBe(false);
+
+    const overProg = advanceContractProgress(halfProg.contracts, [
+      { kind: 'earn_bytes', bytes: D('1e320') },
+    ]);
+    expect(overProg.contracts[0].progress).toBe(100);
+    expect(overProg.contracts[0].completed).toBe(true);
+
+    // Store claimContract & rerollContract
+    const initial = useGameStore.getState();
+    expect(initial.contracts).toHaveLength(3);
+    const firstSlot = initial.contracts[0];
+    const secondSlot = initial.contracts[1];
+
+    // Complete firstSlot manually and claim it
+    const completedFirst = {
+      ...firstSlot,
+      progress: firstSlot.targetValue,
+      ...(firstSlot.targetBytes ? { progressBytes: firstSlot.targetBytes } : {}),
+      completed: true,
+      rewardBytes: D(500),
+      rewardShards: 12,
+      rewardFluxSec: 120,
+    };
+    useGameStore.setState({
+      unlockedAct: 2,
+      contracts: [completedFirst, secondSlot, initial.contracts[2]],
+      bytes: D(100),
+      shards: 5,
+      fluxSeconds: 0,
+    });
+    expect(useGameStore.getState().claimContract(completedFirst.id)).toBe(true);
+    const afterClaim = useGameStore.getState();
+    expect(afterClaim.bytes.eq(D(600))).toBe(true);
+    expect(afterClaim.shards).toBe(17);
+    expect(afterClaim.fluxSeconds).toBe(120);
+    expect(afterClaim.stats.contractsCompleted).toBe(1);
+    expect(afterClaim.contracts[0].id).not.toBe(completedFirst.id);
+
+    // Reroll secondSlot -> sets 45s cooldown, avoids replaced kind, blocks repeat reroll until cooled down
+    const oldKind = secondSlot.kind;
+    expect(useGameStore.getState().rerollContract(secondSlot.id)).toBe(true);
+    const afterReroll = useGameStore.getState();
+    const rerolledSlot = afterReroll.contracts[1];
+    expect(rerolledSlot.id).not.toBe(secondSlot.id);
+    expect(rerolledSlot.kind).not.toBe(oldKind);
+    expect(rerolledSlot.rerollCooldownSec).toBe(45);
+    expect(useGameStore.getState().rerollContract(rerolledSlot.id)).toBe(false);
+
+    // Cooling down via tick allows rerolling again
+    useGameStore.getState().tick(10);
+    expect(useGameStore.getState().contracts[1].rerollCooldownSec).toBeCloseTo(35, 5);
+    for (let i = 0; i < 4; i += 1) {
+      useGameStore.getState().tick(10);
+    }
+    expect(useGameStore.getState().contracts[1].rerollCooldownSec).toBe(0);
+    expect(useGameStore.getState().rerollContract(rerolledSlot.id)).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { TARGETS } from './data/targets';
 import { CRON_TIERS, SHARD_SHOP_ITEMS } from './data/shardShop';
 import { KERNEL_NODES } from './data/kernelTree';
 import { ACHIEVEMENTS } from './data/achievements';
+import { generateInitialContracts } from './data/contracts';
 import type {
   AchievementId,
   CronTier,
@@ -75,7 +76,7 @@ export function createEmptyAchievements(): Record<AchievementId, boolean> {
 
 export function createInitialState(now = Date.now()): GameState {
   const ts = formatLogTimestamp(new Date(now));
-  return {
+  const base: GameState = {
     bytes: D(0),
     runBytes: D(0),
     lifetimeBytes: D(0),
@@ -111,6 +112,13 @@ export function createInitialState(now = Date.now()): GameState {
     breachSurgeSec: 0,
     signalOverclockSec: 0,
 
+    comboCount: 0,
+    comboTimerSec: 0,
+    breachStreak: 0,
+
+    contracts: [],
+    nextContractId: 1,
+
     fluxSeconds: 0,
     fluxActive: false,
 
@@ -125,11 +133,13 @@ export function createInitialState(now = Date.now()): GameState {
 
     stats: {
       totalClicks: 0,
+      totalCrits: 0,
       totalBreaches: 0,
       perfectBreaches: 0,
       ghostEvasions: 0,
       redlineReached: false,
       signalsClaimed: 0,
+      contractsCompleted: 0,
       startedAt: now,
       totalPlaySec: 0,
       maxBps: D(0),
@@ -153,4 +163,9 @@ export function createInitialState(now = Date.now()): GameState {
       reducedMotion: false,
     },
   };
+
+  const initial = generateInitialContracts(base, 1);
+  base.contracts = initial.contracts;
+  base.nextContractId = initial.nextContractId;
+  return base;
 }

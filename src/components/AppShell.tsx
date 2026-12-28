@@ -1,4 +1,4 @@
-import { FlaskConical, Globe, Server, Shield, Skull } from 'lucide-react';
+import { ClipboardCheck, FlaskConical, Globe, Server, Shield, Skull } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
 import { FACTION_MAP } from '../engine/data/factions';
@@ -10,6 +10,7 @@ import { ActionDock } from './ActionDock';
 import { BottomNav } from './BottomNav';
 import { GeneratorsTab } from './GeneratorsTab';
 import { UpgradesTab } from './UpgradesTab';
+import { OpsTab } from './OpsTab';
 import { NetworkTab } from './NetworkTab';
 import { DarknetTab } from './DarknetTab';
 import { KernelTab } from './KernelTab';
@@ -27,6 +28,8 @@ function renderTabContent(tab: TabId) {
       return <GeneratorsTab />;
     case 'research':
       return <UpgradesTab />;
+    case 'ops':
+      return <OpsTab />;
     case 'network':
       return <NetworkTab />;
     case 'darknet':
@@ -45,6 +48,7 @@ export function AppShell() {
     factions,
     reducedMotion,
     claimableRoot,
+    claimableContractsCount,
   } = useGameStore(
     useShallow((s) => ({
       activeTab: s.activeTab,
@@ -54,6 +58,7 @@ export function AppShell() {
       factions: s.factions,
       reducedMotion: s.settings.reducedMotion,
       claimableRoot: computeClaimableRoot(s.lifetimeBytes, s.totalEarnedRoot),
+      claimableContractsCount: s.contracts.filter((c) => c.completed).length,
     })),
   );
 
@@ -69,6 +74,12 @@ export function AppShell() {
       accent: 'border-accent-emerald text-accent-emerald',
     });
   }
+  desktopTabs.push({
+    id: 'ops',
+    label: 'OPS',
+    icon: ClipboardCheck,
+    accent: 'border-accent-cyan text-accent-cyan',
+  });
   if (unlockedAct >= 3) {
     desktopTabs.push({
       id: 'darknet',
@@ -132,6 +143,14 @@ export function AppShell() {
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{t.label}</span>
+                  {t.id === 'ops' && claimableContractsCount > 0 && (
+                    <span
+                      className="px-1.5 py-0.2 rounded-xs bg-accent-emerald text-bg-root font-mono tabular-nums text-[10px] font-bold leading-tight"
+                      aria-label={`${claimableContractsCount} claimable contracts`}
+                    >
+                      {claimableContractsCount}
+                    </span>
+                  )}
                   {t.id === 'kernel' && claimableRoot >= 1 && (
                     <span
                       className="animate-pulse-dot w-2 h-2 rounded-full bg-accent-violet"

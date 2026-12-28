@@ -5,16 +5,21 @@ import { D } from '../../engine/decimal';
 import { UPGRADES } from '../../engine/data/upgrades';
 import { useGameStore } from '../../store/gameStore';
 import { TopHud } from '../TopHud';
+import { ActionDock } from '../ActionDock';
 import { AchievementsModal } from '../AchievementsModal';
 import { TelemetryModal } from '../TelemetryModal';
 import { ManualModal } from '../ManualModal';
 import { UpgradesTab } from '../UpgradesTab';
+import { OpsTab } from '../OpsTab';
+import { NetworkTab } from '../NetworkTab';
 
 import topHudSource from '../TopHud.tsx?raw';
 import actionDockSource from '../ActionDock.tsx?raw';
 import generatorsTabSource from '../GeneratorsTab.tsx?raw';
 import networkTabSource from '../NetworkTab.tsx?raw';
 import achievementsModalSource from '../AchievementsModal.tsx?raw';
+import opsTabSource from '../OpsTab.tsx?raw';
+import appShellSource from '../AppShell.tsx?raw';
 
 describe('UI components & Zustand selector hygiene', () => {
   beforeEach(() => {
@@ -32,6 +37,8 @@ describe('UI components & Zustand selector hygiene', () => {
       ['GeneratorsTab', generatorsTabSource],
       ['NetworkTab', networkTabSource],
       ['AchievementsModal', achievementsModalSource],
+      ['OpsTab', opsTabSource],
+      ['AppShell', appShellSource],
     ])(
       '%s does not subscribe to the full store via (s) => s or state: s',
       (_name, source) => {
@@ -294,6 +301,176 @@ describe('UI components & Zustand selector hygiene', () => {
 
       expect(screen.getByText('ALL EXPLOITS COMPILED')).toBeInTheDocument();
       expect(screen.queryByText('Async Socket Pipeline')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('OpsTab', () => {
+    it('renders 3 active contracts + COMPLETED count, advances progress on gameplay, claims completed contract, and enforces 45s reroll cooldown', () => {
+      act(() => {
+        useGameStore.setState({
+          unlockedAct: 2,
+          bytes: D(100),
+          shards: 5,
+          fluxSeconds: 0,
+          nextContractId: 20,
+          contracts: [
+            {
+              id: 10,
+              kind: 'inject_clicks',
+              category: 'RECON',
+              title: 'Keystroke Flood',
+              description: 'Execute 2 manual INJECT PAYLOAD hits.',
+              targetValue: 2,
+              progress: 0,
+              rewardBytes: D(500),
+              rewardShards: 4,
+              rewardFluxSec: 90,
+              rerollCooldownSec: 0,
+              completed: false,
+            },
+            {
+              id: 11,
+              kind: 'buy_nodes',
+              category: 'INTRUSION',
+              title: 'Botnet Expansion',
+              description: 'Deploy 6 hardware or daemon nodes.',
+              targetValue: 6,
+              progress: 1,
+              rewardBytes: D(800),
+              rewardShards: 3,
+              rewardFluxSec: 120,
+              rerollCooldownSec: 0,
+              completed: false,
+            },
+            {
+              id: 12,
+              kind: 'crit_hits',
+              category: 'OVERCLOCK',
+              title: 'Zero-Day Precision',
+              description: 'Land 3 Critical Exploits (+0% Heat).',
+              targetValue: 3,
+              progress: 0,
+              rewardBytes: D(900),
+              rewardShards: 5,
+              rewardFluxSec: 150,
+              rerollCooldownSec: 0,
+              completed: false,
+            },
+          ],
+        });
+      });
+
+      render(<OpsTab />);
+
+      // Renders 3 active contracts + COMPLETED count
+      expect(screen.getByText(/OPS \/\/ TACTICAL CONTRACTS/i)).toBeInTheDocument();
+      expect(screen.getByText('Keystroke Flood')).toBeInTheDocument();
+      expect(screen.getByText('Botnet Expansion')).toBeInTheDocument();
+      expect(screen.getByText('Zero-Day Precision')).toBeInTheDocument();
+      expect(screen.getByText('READY: 0/3')).toBeInTheDocument();
+      expect(screen.getByText(/COMPLETED:/i).textContent).toMatch(/0/);
+
+      // All 3 CLAIM REWARD buttons start disabled
+      const claimButtonsInitial = screen.getAllByRole('button', { name: /CLAIM REWARD/i });
+      expect(claimButtonsInitial).toHaveLength(3);
+      for (const btn of claimButtonsInitial) {
+        expect(btn).toBeDisabled();
+      }
+
+      // Advance contract progress via gameplay (injectPayload non-crit)
+      act(() => {
+        useGameStore.getState().injectPayload(0.99);
+        useGameStore.getState().injectPayload(0.99);
+      });
+
+      expect(screen.getByText('2 / 2')).toBeInTheDocument();
+      expect(screen.getByText('READY TO CLAIM')).toBeInTheDocument();
+      expect(screen.getByText('READY: 1/3')).toBeInTheDocument();
+
+      // Claim completed contract -> credits reward, increments stats.contractsCompleted, replaces slot
+      const bytesBeforeClaim = useGameStore.getState().bytes;
+      const shardsBeforeClaim = useGameStore.getState().shards;
+      const fluxBeforeClaim = useGameStore.getState().fluxSeconds;
+
+      const claimButtonsAfter = screen.getAllByRole('button', { name: /CLAIM REWARD/i });
+      expect(claimButtonsAfter[0]).toBeEnabled();
+      fireEvent.click(claimButtonsAfter[0]);
+
+      const afterClaim = useGameStore.getState();
+      expect(afterClaim.bytes.eq(bytesBeforeClaim.add(500))).toBe(true);
+      expect(afterClaim.shards).toBe(shardsBeforeClaim + 4);
+      expect(afterClaim.fluxSeconds).toBe(fluxBeforeClaim + 90);
+      expect(afterClaim.stats.contractsCompleted).toBe(1);
+      expect(afterClaim.contracts).toHaveLength(3);
+      expect(afterClaim.contracts.some((c) => c.id === 10)).toBe(false);
+      expect(screen.getByText(/COMPLETED:/i).textContent).toMatch(/1/);
+
+      // Reroll an uncompleted contract (slot index 1 -> id 11) -> replaces slot & disables REROLL during 45s cooldown
+      const rerollButtonsBefore = screen.getAllByRole('button', { name: /REROLL/i });
+      expect(rerollButtonsBefore[1]).toBeEnabled();
+      fireEvent.click(rerollButtonsBefore[1]);
+
+      const afterReroll = useGameStore.getState();
+      expect(afterReroll.contracts.some((c) => c.id === 11)).toBe(false);
+      expect(afterReroll.contracts[1].rerollCooldownSec).toBe(45);
+
+      const rerollButtonsAfter = screen.getAllByRole('button', { name: /REROLL/i });
+      expect(rerollButtonsAfter[1]).toBeDisabled();
+      expect(rerollButtonsAfter[1].textContent).toMatch(/REROLL \(45s\)/);
+    });
+  });
+
+  describe('NetworkTab', () => {
+    it('renders ICE modifier tags and descriptions on unlocked targets only', () => {
+      act(() => {
+        useGameStore.setState((prev) => ({
+          unlockedAct: 2,
+          targets: {
+            ...prev.targets,
+            home_router: { breachCount: 1, currentDamage: D(0) },
+          },
+        }));
+      });
+
+      render(<NetworkTab />);
+
+      // Unlocked targets: home_router (WEAK_AUTH) and cafe_pos (OPEN_PORT)
+      expect(screen.getByText('ICE: WEAK_AUTH')).toBeInTheDocument();
+      expect(screen.getByText('+10% Crit Multiplier (3.3×)')).toBeInTheDocument();
+      expect(screen.getByText('ICE: OPEN_PORT')).toBeInTheDocument();
+      expect(screen.getByText('+15% Click Damage to Target')).toBeInTheDocument();
+
+      // Locked target (indie_saas) should NOT display its ICE modifier yet
+      expect(screen.queryByText('ICE: CACHE_LEAK')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('ActionDock', () => {
+    it('renders COMBO multiplier badge when comboCount > 0 and STREAK badge on BREACH in Act II+ when breachStreak > 0', () => {
+      act(() => {
+        useGameStore.setState({
+          unlockedAct: 2,
+          comboCount: 0,
+          comboTimerSec: 0,
+          breachStreak: 0,
+        });
+      });
+
+      render(<ActionDock />);
+
+      expect(screen.queryByText(/COMBO ×/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/STREAK \d+\/5/i)).not.toBeInTheDocument();
+
+      act(() => {
+        useGameStore.setState({
+          comboCount: 4,
+          comboTimerSec: 1.8,
+          breachStreak: 3,
+        });
+      });
+
+      expect(screen.getByText(/COMBO ×4 · 1\.4×/i)).toBeInTheDocument();
+      expect(screen.getByText('STREAK 3/5')).toBeInTheDocument();
     });
   });
 });

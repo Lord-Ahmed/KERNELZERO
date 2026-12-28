@@ -1,4 +1,4 @@
-import type { TargetId } from '../types';
+import type { TargetIceModifier, TargetId } from '../types';
 
 export interface TargetDef {
   id: TargetId;
@@ -7,6 +7,9 @@ export interface TargetDef {
   host: string;
   baseHp: number;
   baseReward: number;
+  iceTag: string;
+  iceDescription: string;
+  iceMod: TargetIceModifier;
 }
 
 export const TARGET_HP_GROWTH = 2.5;
@@ -20,6 +23,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: '192.168.1.1',
     baseHp: 1.2e3,
     baseReward: 2,
+    iceTag: 'WEAK_AUTH',
+    iceDescription: '+10% Crit Multiplier (3.3×)',
+    iceMod: { kind: 'crit_mult', bonus: 0.3 },
   },
   {
     id: 'cafe_pos',
@@ -28,6 +34,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'pos.metrocafe.local',
     baseHp: 1.5e4,
     baseReward: 5,
+    iceTag: 'OPEN_PORT',
+    iceDescription: '+15% Click Damage to Target',
+    iceMod: { kind: 'click_dmg', mult: 1.15 },
   },
   {
     id: 'indie_saas',
@@ -36,6 +45,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'vault.cloudstart.io',
     baseHp: 2.5e5,
     baseReward: 12,
+    iceTag: 'CACHE_LEAK',
+    iceDescription: '+20% Target 0x Shards',
+    iceMod: { kind: 'target_shards', mult: 1.2 },
   },
   {
     id: 'reg_bank',
@@ -44,6 +56,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'core.meridianbank.net',
     baseHp: 4.5e6,
     baseReward: 28,
+    iceTag: 'THERMAL_TAP',
+    iceDescription: '+25% Target Damage in Redline',
+    iceMod: { kind: 'redline_dmg', mult: 1.25 },
   },
   {
     id: 'gov_db',
@@ -52,6 +67,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'reg01.civic.gov',
     baseHp: 8.5e7,
     baseReward: 65,
+    iceTag: 'KEY_ESCROW',
+    iceDescription: '+15% Breach Matrix 0x Shards',
+    iceMod: { kind: 'breach_shards', mult: 1.15 },
   },
   {
     id: 'megacorp',
@@ -60,6 +78,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'nexus.aegis-corp.sec',
     baseHp: 2.0e9,
     baseReward: 150,
+    iceTag: 'CORP_VAULT',
+    iceDescription: '+25% Target 0x Shards',
+    iceMod: { kind: 'target_shards', mult: 1.25 },
   },
   {
     id: 'orbital_sat',
@@ -68,6 +89,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'uplink.helios.orb',
     baseHp: 6.0e10,
     baseReward: 360,
+    iceTag: 'SIGNAL_RELAY',
+    iceDescription: '+25% Surge & 0-Day Overclock Duration',
+    iceMod: { kind: 'overclock_dur', mult: 1.25 },
   },
   {
     id: 'global_spine',
@@ -76,6 +100,9 @@ export const TARGETS: readonly TargetDef[] = [
     host: 'as0.root-spine.net',
     baseHp: 2.5e12,
     baseReward: 900,
+    iceTag: 'ROOT_EXFIL',
+    iceDescription: '+35% Target 0x Shards',
+    iceMod: { kind: 'target_shards', mult: 1.35 },
   },
 ];
 

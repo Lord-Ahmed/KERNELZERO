@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cpu, Flame, ShieldAlert, Terminal, Trash2 } from 'lucide-react';
+import { Cpu, Flame, ShieldAlert, Terminal, Trash2, Zap } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
-import { computeProductionFromInput, getHeatParams, isRedlineActive } from '../engine/math';
+import {
+  COMBO_DURATION_SEC,
+  computeProductionFromInput,
+  getComboMultiplier,
+  getCritChance,
+  getCritMultiplier,
+  getHeatParams,
+  isRedlineActive,
+} from '../engine/math';
 import { formatBytes } from '../engine/decimal';
 
 interface FloatPopup {
   id: number;
   text: string;
   xPct: number;
+  isCrit?: boolean;
 }
 
 export function ActionDock() {
@@ -29,6 +38,10 @@ export function ActionDock() {
     breachSurgeActive,
     signalOverclockActive,
     redlineActive,
+    comboCount,
+    comboTimerSec,
+    breachStreak,
+    activeTargetId,
     injectPayload,
     flushLogs,
     setBreachOpen,
@@ -50,13 +63,27 @@ export function ActionDock() {
       breachSurgeActive: s.breachSurgeSec > 0,
       signalOverclockActive: s.signalOverclockSec > 0,
       redlineActive: isRedlineActive(s),
+      comboCount: s.comboCount,
+      comboTimerSec: s.comboTimerSec,
+      breachStreak: s.breachStreak,
+      activeTargetId: s.activeTargetId,
       injectPayload: s.injectPayload,
       flushLogs: s.flushLogs,
       setBreachOpen: s.setBreachOpen,
     })),
   );
 
-  const { clickPower, redlineMin, redlineMax, redlineBonus, isInRedline } = useMemo(() => {
+  const {
+    clickPower,
+    effectiveClickPower,
+    comboMult,
+    critChance,
+    critMult,
+    redlineMin,
+    redlineMax,
+    redlineBonus,
+    isInRedline,
+  } = useMemo(() => {
     const prod = computeProductionFromInput({
       generators,
       upgrades,
@@ -83,8 +110,13 @@ export function ActionDock() {
         k_overclk: kernelNodes.k_overclk,
       },
     });
+    const cMult = getComboMultiplier(comboCount);
     return {
       clickPower: prod.clickPower,
+      effectiveClickPower: prod.clickPower.mul(cMult),
+      comboMult: cMult,
+      critChance: getCritChance({ factions }),
+      critMult: getCritMultiplier(activeTargetId),
       redlineMin: hp.redlineMin,
       redlineMax: hp.redlineMax,
       redlineBonus: hp.redlineBonus,
@@ -103,6 +135,8 @@ export function ActionDock() {
     signalOverclockActive,
     redlineActive,
     heat,
+    comboCount,
+    activeTargetId,
   ]);
 
   // Local high-frequency floating numbers (never stored in Zustand)
@@ -122,10 +156,11 @@ export function ActionDock() {
     const id = nextPopupId.current;
     nextPopupId.current += 1;
     const xPct = 28 + Math.random() * 44;
-    setPopups((prev) => [...prev.slice(-6), { id, text: `+${res.gained}`, xPct }]);
+    const text = res.isCrit ? `CRIT! +${res.gained} (+0% HEAT)` : `+${res.gained}`;
+    setPopups((prev) => [...prev.slice(-6), { id, text, xPct, isCrit: res.isCrit }]);
     const tid = window.setTimeout(() => {
       setPopups((prev) => prev.filter((p) => p.id !== id));
-    }, 700);
+    }, res.isCrit ? 900 : 700);
     timeoutsRef.current.push(tid);
   }, [injectPayload]);
 
@@ -149,6 +184,7 @@ export function ActionDock() {
 
   const breachReady = unlockedAct >= 2 && breachCooldownSec <= 0;
   const heatRounded = Math.round(heat);
+  const comboDecayPct = Math.min(100, Math.max(0, (comboTimerSec / COMBO_DURATION_SEC) * 100));
 
   return (
     <div className="w-full shrink-0 border-t lg:border-t-0 border-border-hairline bg-bg-card lg:bg-transparent px-2.5 py-2 lg:px-0 lg:py-0 lg:pt-2.5 flex flex-col gap-2">
@@ -216,6 +252,29 @@ export function ActionDock() {
         </div>
       )}
 
+      {/* Keystroke Combo Telemetry Pill & Decay Bar */}
+      {comboCount > 0 && (
+        <div className="rounded-sm border border-accent-cyan/50 bg-bg-card px-2.5 py-1.5 flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[10px]">
+            <span className="flex items-center gap-1 font-bold text-accent-cyan truncate">
+              <Zap className="w-3 h-3 shrink-0 text-accent-amber" />
+              <span>
+                COMBO ×{comboCount} · {comboMult.toFixed(1)}× · CRIT {Math.round(critChance * 100)}% ({critMult.toFixed(1)}×)
+              </span>
+            </span>
+            <span className="text-text-muted shrink-0">
+              {comboTimerSec.toFixed(1)}s
+            </span>
+          </div>
+          <div className="h-1 w-full rounded-xs bg-bg-root overflow-hidden">
+            <div
+              className="h-full bg-accent-cyan transition-[width] duration-100"
+              style={{ width: `${comboDecayPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Action Buttons Row */}
       <div className="relative flex items-stretch gap-2">
         {/* Local floating popups */}
@@ -226,7 +285,9 @@ export function ActionDock() {
           {popups.map((p) => (
             <span
               key={p.id}
-              className="animate-float-up absolute bottom-0 font-mono tabular-nums text-xs font-bold text-accent-emerald drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] whitespace-nowrap"
+              className={`animate-float-up absolute bottom-0 font-mono tabular-nums text-xs font-bold drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] whitespace-nowrap ${
+                p.isCrit ? 'text-accent-amber' : 'text-accent-emerald'
+              }`}
               style={{ left: `${p.xPct}%` }}
             >
               {p.text}
@@ -252,7 +313,7 @@ export function ActionDock() {
               className="min-h-[50px] min-w-[68px] px-2.5 rounded-sm border border-border-active bg-bg-elevated hover:border-accent-emerald/50 active:scale-[0.98] transition-all flex flex-col items-center justify-center font-mono text-[10px] font-bold text-accent-emerald cursor-pointer"
             >
               <Terminal className="w-3.5 h-3.5" />
-              <span className="tabular-nums">+{formatBytes(clickPower)}</span>
+              <span className="tabular-nums">+{formatBytes(effectiveClickPower)}</span>
             </button>
           </>
         ) : (
@@ -268,7 +329,7 @@ export function ActionDock() {
             <Terminal className="w-4 h-4 shrink-0" />
             <span>INJECT PAYLOAD</span>
             <span className="tabular-nums text-[11px] opacity-90">
-              (+{formatBytes(clickPower)})
+              (+{formatBytes(comboCount > 0 ? effectiveClickPower : clickPower)})
             </span>
           </button>
         )}
@@ -314,6 +375,11 @@ export function ActionDock() {
             <span className="tabular-nums">
               {breachReady ? 'BREACH' : `${Math.ceil(breachCooldownSec)}s`}
             </span>
+            {breachStreak > 0 && (
+              <span className="font-mono tabular-nums text-[9px] text-accent-amber leading-none mt-0.5">
+                STREAK {breachStreak}/5
+              </span>
+            )}
           </button>
         )}
       </div>

@@ -18,6 +18,8 @@ export function BreachModal() {
   const breachOpen = useGameStore((s) => s.breachOpen);
   const setBreachOpen = useGameStore((s) => s.setBreachOpen);
   const hasBufferUpgrade = useGameStore((s) => s.shardItems.breach_1);
+  const breachStreak = useGameStore((s) => s.breachStreak);
+  const activeTargetId = useGameStore((s) => s.activeTargetId);
   const completeBreach = useGameStore((s) => s.completeBreach);
 
   const [puzzle, setPuzzle] = useState<BreachPuzzle | null>(null);
@@ -136,6 +138,24 @@ export function BreachModal() {
     >
       {puzzle && (
         <div className="flex flex-col gap-3">
+          {/* Streak & Active Target ICE Banner */}
+          {(breachStreak > 0 || activeTargetId === 'gov_db') && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-bg-elevated/80 px-2.5 py-1.5 font-mono tabular-nums text-[10px]">
+              {breachStreak > 0 ? (
+                <span className="font-bold text-accent-amber">
+                  STREAK {breachStreak}/5 · +{breachStreak * 10}% 0x
+                </span>
+              ) : (
+                <span className="text-text-muted">STREAK 0/5</span>
+              )}
+              {activeTargetId === 'gov_db' && (
+                <span className="font-bold text-accent-cyan">
+                  ICE: KEY_ESCROW (+15% Breach 0x Shards)
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Status bar: Timer + Buffer */}
           <div className="bracket-panel flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-hairline bg-bg-root p-2.5">
             <div
@@ -367,10 +387,13 @@ export function BreachModal() {
                   {!outcome.failed && (
                     <div className="font-mono tabular-nums text-[11px] text-text-primary">
                       {outcome.shardsGained > 0 && `+${outcome.shardsGained} 0x Shards  `}
-                      {outcome.surgeTriggered && '· 30s ×2.0 BPS  '}
+                      {outcome.surgeTriggered && '· Surge Active  '}
                       {outcome.bytesGained !== '0 B' && `· +${outcome.bytesGained}`}
                     </div>
                   )}
+                  <div className="font-mono tabular-nums text-[10px] text-text-muted">
+                    Streak: {outcome.streakAfter}/5 (×{outcome.streakMult.toFixed(1)} 0x applied)
+                  </div>
                   <button
                     type="button"
                     onClick={() => setBreachOpen(false)}

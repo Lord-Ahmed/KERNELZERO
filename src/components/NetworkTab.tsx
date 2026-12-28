@@ -96,6 +96,16 @@ export function NetworkTab({ compact = false }: { compact?: boolean }) {
                   <div className="font-mono tabular-nums text-[10px] text-text-muted truncate mt-0.5">
                     IP: {def.host} · TIER 0{def.tier}
                   </div>
+                  {unlocked && (
+                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-xs border border-accent-amber/50 bg-accent-amber/10 text-accent-amber">
+                        ICE: {def.iceTag}
+                      </span>
+                      <span className="font-mono text-[10px] text-text-muted">
+                        {def.iceDescription}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="text-right shrink-0">

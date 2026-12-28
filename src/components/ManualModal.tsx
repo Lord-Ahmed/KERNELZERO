@@ -33,6 +33,11 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
           'Deploy T1–T8 generator nodes and compile per-run exploits in RESEARCH (unlocks at 35 B lifetime). Hit node milestone thresholds (10, 25, 50, 100, 150, 200) for massive compounding multipliers.',
       },
       {
+        label: 'Tactical Contracts (OPS)',
+        detail:
+          'Complete 3 live Tactical Contracts in the OPS tab for scaled Bytes, 0x Shards, and Overclock Flux rewards. Uncompleted contracts can be rerolled (45s cooldown per slot).',
+      },
+      {
         label: 'Act II — Network, Trace & Breach',
         detail:
           'Unlocks at 500 B lifetime. Activates the Heat/Redline thermal gauge, Network target firewalls, 0x Shard extraction, and the Breach Matrix hex minigame.',
@@ -75,6 +80,11 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
           'Purges 35% Heat immediately. Available once Heat reaches 20%, or as your primary emergency action during an active throttle.',
       },
       {
+        label: 'Keystroke Combo (1.0×–2.0×) & Critical Exploits',
+        detail:
+          'Rapidly tapping INJECT PAYLOAD within the 2.2s decay window builds up to 10 Combo stacks (+10% click power each, up to 2.0×). Every click also rolls a Critical Exploit (8% base, 15% with RED_LINE) for 3.0× damage (3.3× on Suburban Wi-Fi Router) and +0% Heat.',
+      },
+      {
         label: 'Ghost Evasion Bonus (+15s Base BPS)',
         detail:
           'If you are Throttled and purge Heat all the way down to 0% (via FLUSH LOGS or the Auto-Log Scrubber), you trigger GHOST EVASION: instantly clears the throttle and awards +15s of base BPS.',
@@ -107,9 +117,9 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
           'Upload up to 3 Daemons in one Buffer (4 slots base, 5 with Buffer Overflow): D1 grants 0x Shards, D2 triggers 30s ×2.0 Breach Surge BPS, and D3 Master Rootkit doubles Shards + awards 20s BPS.',
       },
       {
-        label: 'Cooldown & Early Abort',
+        label: 'Breach Matrix Streak (0–5 Stacks, +10% 0x Each)',
         detail:
-          'Completing a breach starts a 90s cooldown (63s with RED_LINE). Aborting with 0 daemons uploaded reduces the cooldown to 30s.',
+          'Uploading 2–3 Daemons increments your Breach Streak (+10% Breach Matrix 0x Shards per stack, up to +50% at Streak 5). Uploading 1 Daemon holds your streak; failing or aborting resets it to 0. Completing a breach starts a 90s cooldown (63s with RED_LINE; 30s on early abort).',
       },
     ],
   },
@@ -124,9 +134,9 @@ const MANUAL_TOPICS: readonly ManualTopic[] = [
       'Network targets convert raw byte throughput and click damage into 0x Shards, funding automation and faction perks in Darknet.',
     bullets: [
       {
-        label: 'Target Firewall Scaling',
+        label: 'Target Firewall Scaling & ICE Modifiers',
         detail:
-          'Each target breach increases that host’s Firewall HP and 0x Shard reward exponentially. Breaching a tier once unlocks the next host in the Network list.',
+          'Each target carries a unique ICE Modifier (e.g. WEAK_AUTH +10% Crit Mult, OPEN_PORT +15% Click Dmg, THERMAL_TAP +25% Redline Dmg, KEY_ESCROW +15% Breach Matrix 0x Shards, SIGNAL_RELAY +25% Overclock Duration, or +20%–35% Target 0x Shards). Breaching a tier once unlocks the next host.',
       },
       {
         label: '2s Cron Auto-Buyers',

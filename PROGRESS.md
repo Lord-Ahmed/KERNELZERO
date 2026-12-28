@@ -3,8 +3,33 @@
 Persistent session handoff log tracking completed work, active work, remaining tasks, and verification status.
 
 - **Repository**: https://github.com/Lord-Ahmed/KERNELZERO
-- **Status**: ITERATION 1 VERIFIED (Stitch UI Redesign, Telemetry, Tactical Manual, QoL & Engine Upgrades verified)
+- **Status**: ITERATION 2 VERIFIED (Tactical Contracts, Combo/Crit, Target ICE & Breach Streak verified)
 - **Last Updated**: 2026-12-28
+
+## Iteration 2 — Tactical Contracts, Keystroke Combo & Critical Exploits, Target ICE Modifiers & Breach Streak
+
+- [x] **Google Stitch Screens Added (`projects/12880550477772090509`)**
+  - [x] `OPS Contracts & Combo HUD - Desktop`
+  - [x] `Mobile OPS & 6-Tab BottomNav`
+- [x] **Engine & Save (`SAVE_VERSION = 3` with `v1 -> v2 -> v3` migration)**
+  - [x] Keystroke Combo (`comboCount` 0..10, `1.0×–2.0×` click scaling, `2.2s` decay window) & Critical Exploits (`8%` base / `15%` with `RED_LINE`, `3.0×–3.3×` dmg, `+0% Heat` on crit, `stats.totalCrits`)
+  - [x] Tactical Contracts (`src/engine/data/contracts.ts`): 3 dynamic slots across 8 Act-gated kinds (`inject_clicks`, `earn_bytes` with `Decimal` targets, `buy_nodes`, `crit_hits`, `hold_redline`, `breach_targets`, `breach_matrix`, `claim_signals`), `claimContract`, and `rerollContract` (`45s` cooldown)
+  - [x] Target ICE Security Modifiers across all 8 hosts (`WEAK_AUTH`, `OPEN_PORT`, `CACHE_LEAK`, `THERMAL_TAP`, `KEY_ESCROW`, `CORP_VAULT`, `SIGNAL_RELAY`, `ROOT_EXFIL`) + Breach Matrix Streak (`0..5`, `+10%` `0x` Shards per stack)
+  - [x] Non-mutating `v1 -> v2 -> v3` save migration in `src/engine/save.ts` preserving `> 1e350` `Decimal` contracts and `stats.maxBps`
+- [x] **UI & Component Updates (`src/components/`)**
+  - [x] `OpsTab.tsx` (NEW): `OPS // TACTICAL CONTRACTS` with 3 contract cards, `Decimal` & integer/sec progress bars, reward chips, `CLAIM REWARD` & cooldown-aware `REROLL` (`>= 44×44 px`)
+  - [x] `AppShell.tsx` & 6-tab `BottomNav.tsx`: `OPS` tab integration with claimable contract badge and `390×844` fit
+  - [x] `ActionDock.tsx`: Keystroke Combo meter, `CRIT! (+0% HEAT)` floating popup feedback, and Breach Streak badge
+  - [x] `NetworkTab.tsx`: Target ICE security tag & effect descriptions on unlocked targets
+  - [x] `BreachModal.tsx`: Active Breach Streak (`+10%/stack`) & `gov_db` ICE modifier display + post-breach streak delta
+  - [x] `TelemetryModal.tsx` & `ManualModal.tsx`: Combo/Crit telemetry metrics, contract stats, and updated tactical field guide
+- [x] **Verification Status (Iteration 2)**
+  - [x] `npx tsc --noEmit` — 0 errors
+  - [x] `npm run test:run` — 4/4 files, 40/40 tests passed (`math`, `breach`, `save`, `ui`)
+  - [x] `npm run build` — clean `dist/` (`./` relative paths verified in `dist/index.html`)
+  - [x] Live headless Chrome verification (`1280×800` & `390×844`) — 0 console errors, 0 failed network requests, 0 horizontal overflow, 6-tab `BottomNav` at `65×52 px` each, `0` `<44×44 px` violations, `OpsTab` claim/reroll, Combo/Crit, ICE tags, `BreachModal` streak verified
+- [ ] **Next Iteration Preview (Iteration 3)**
+  - [ ] Cyberdeck Hardware Rig, Expanded Research (`15 → 28+` Upgrades), Target Mastery Ranks
 
 ## Iteration 1 — Complete Stitch UI Redesign & Core Telemetry/Manual/QoL Expansion
 

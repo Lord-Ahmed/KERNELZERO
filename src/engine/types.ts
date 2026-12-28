@@ -89,8 +89,45 @@ export type AchievementId =
   | 'singularity';
 
 export type BuyMode = '1' | '10' | '25' | 'NEXT' | 'MAX';
-export type TabId = 'nodes' | 'research' | 'network' | 'darknet' | 'kernel';
+export type TabId = 'nodes' | 'research' | 'ops' | 'network' | 'darknet' | 'kernel';
 export type ActLevel = 1 | 2 | 3 | 4;
+
+export type TargetIceModifier =
+  | { kind: 'crit_mult'; bonus: number }
+  | { kind: 'click_dmg'; mult: number }
+  | { kind: 'target_shards'; mult: number }
+  | { kind: 'redline_dmg'; mult: number }
+  | { kind: 'breach_shards'; mult: number }
+  | { kind: 'overclock_dur'; mult: number };
+
+export type ContractKind =
+  | 'inject_clicks'
+  | 'earn_bytes'
+  | 'buy_nodes'
+  | 'crit_hits'
+  | 'hold_redline'
+  | 'breach_targets'
+  | 'breach_matrix'
+  | 'claim_signals';
+
+export type ContractCategory = 'RECON' | 'INTRUSION' | 'OVERCLOCK';
+
+export interface ContractSlot {
+  id: number;
+  kind: ContractKind;
+  category: ContractCategory;
+  title: string;
+  description: string;
+  targetValue: number;
+  progress: number;
+  targetBytes?: Decimal;
+  progressBytes?: Decimal;
+  rewardBytes: Decimal;
+  rewardShards: number;
+  rewardFluxSec: number;
+  rerollCooldownSec: number;
+  completed: boolean;
+}
 
 export interface GeneratorState {
   boughtCount: number;
@@ -128,11 +165,13 @@ export interface UserSettings {
 
 export interface GameStats {
   totalClicks: number;
+  totalCrits: number;
   totalBreaches: number;
   perfectBreaches: number;
   ghostEvasions: number;
   redlineReached: boolean;
   signalsClaimed: number;
+  contractsCompleted: number;
   startedAt: number;
   totalPlaySec: number;
   maxBps: Decimal;
@@ -189,6 +228,13 @@ export interface GameState {
   breachCooldownSec: number;
   breachSurgeSec: number;
   signalOverclockSec: number;
+
+  comboCount: number;
+  comboTimerSec: number;
+  breachStreak: number;
+
+  contracts: ContractSlot[];
+  nextContractId: number;
 
   fluxSeconds: number;
   fluxActive: boolean;
@@ -251,6 +297,10 @@ export interface ProductionBreakdown {
   flatClickPower: Decimal;
   bpsClickSynergy: Decimal;
   clickPower: Decimal;
+  comboCount: number;
+  comboMult: number;
+  critChance: number;
+  critMult: number;
 }
 
 export interface RedlineBonusSlice {
@@ -292,6 +342,8 @@ export interface ProductionBreakdownInput {
   breachSurgeSec: number;
   signalOverclockSec: number;
   heat: number;
+  comboCount?: number;
+  activeTargetId?: TargetId;
 }
 
 export interface HeatParams {

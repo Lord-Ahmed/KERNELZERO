@@ -9,6 +9,11 @@ import {
 } from './data/targets';
 import { CRON_PAIRS, CRON_TIERS } from './data/shardShop';
 import { ACHIEVEMENTS } from './data/achievements';
+import {
+  type ContractProgressEvent,
+  advanceContractProgress,
+  tickContractCooldowns,
+} from './data/contracts';
 import type {
   AchievementId,
   BuyMode,
@@ -45,6 +50,52 @@ export const SCRUBBER_DURATION_SEC = 5;
 export const HEAT_CLICK_BASE = 3.5;
 export const HEAT_COOL_BASE = 5.0;
 export const FLUSH_HEAT_DROP = 35;
+export const COMBO_MAX = 10;
+export const COMBO_DURATION_SEC = 2.2;
+export const COMBO_STEP_BONUS = 0.1;
+export const BASE_CRIT_CHANCE = 0.08;
+export const REDLINE_FACTION_CRIT_BONUS = 0.07;
+export const BASE_CRIT_MULT = 3.0;
+
+export function getComboMultiplier(comboCount: number): number {
+  return 1 + Math.min(COMBO_MAX, Math.max(0, comboCount)) * COMBO_STEP_BONUS;
+}
+
+export function getCritChance(state: { factions: readonly FactionId[] }): number {
+  return BASE_CRIT_CHANCE + (hasFaction(state, 'red_line') ? REDLINE_FACTION_CRIT_BONUS : 0);
+}
+
+export function getCritMultiplier(activeTargetId: TargetId): number {
+  const mod = TARGET_MAP[activeTargetId].iceMod;
+  return BASE_CRIT_MULT + (mod.kind === 'crit_mult' ? mod.bonus : 0);
+}
+
+export function getBreachShardIceMultiplier(activeTargetId: TargetId): number {
+  const mod = TARGET_MAP[activeTargetId].iceMod;
+  return mod.kind === 'breach_shards' ? mod.mult : 1;
+}
+
+export function getOverclockDurationIceMultiplier(activeTargetId: TargetId): number {
+  const mod = TARGET_MAP[activeTargetId].iceMod;
+  return mod.kind === 'overclock_dur' ? mod.mult : 1;
+}
+
+export function computeTargetDamageForHit(
+  activeTargetId: TargetId,
+  rawDamage: Decimal,
+  isClick: boolean,
+  isInRedline: boolean,
+): Decimal {
+  const mod = TARGET_MAP[activeTargetId].iceMod;
+  let mult = 1;
+  if (isClick && mod.kind === 'click_dmg') {
+    mult *= mod.mult;
+  }
+  if (isInRedline && mod.kind === 'redline_dmg') {
+    mult *= mod.mult;
+  }
+  return mult === 1 ? rawDamage : rawDamage.mul(mult);
+}
 
 export function hasFaction(
   state: { factions: readonly FactionId[] },
@@ -265,7 +316,10 @@ export function getTargetRewardForCount(
   hasExploit: boolean,
 ): number {
   const def = TARGET_MAP[targetId];
-  const raw = Math.round(def.baseReward * Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)));
+  const iceShardMult = def.iceMod.kind === 'target_shards' ? def.iceMod.mult : 1;
+  const raw = Math.round(
+    def.baseReward * Math.pow(TARGET_REWARD_GROWTH, Math.max(0, breachCount)) * iceShardMult,
+  );
   return raw * (hasExploit ? 2 : 1);
 }
 
@@ -501,6 +555,8 @@ export function computeProductionBreakdown(state: ProductionBreakdownInput): Pro
   const flatClickPower = clickResearchMult.mul(factionClickMult).mul(sharedGlobalMult);
   const bpsClickSynergy = totalBps.mul(0.025);
   const clickPower = flatClickPower.add(bpsClickSynergy);
+  const comboCount = Math.min(COMBO_MAX, Math.max(0, state.comboCount ?? 0));
+  const activeTargetId = state.activeTargetId ?? 'home_router';
 
   return {
     rawBaseBps,
@@ -532,6 +588,10 @@ export function computeProductionBreakdown(state: ProductionBreakdownInput): Pro
     flatClickPower,
     bpsClickSynergy,
     clickPower,
+    comboCount,
+    comboMult: getComboMultiplier(comboCount),
+    critChance: getCritChance(state),
+    critMult: getCritMultiplier(activeTargetId),
   };
 }
 
@@ -834,6 +894,12 @@ export function cloneGameState(state: GameState): GameState {
     kernelNodes: { ...state.kernelNodes },
     achievements: { ...state.achievements },
     activeSignal: state.activeSignal ? { ...state.activeSignal } : null,
+    contracts: state.contracts.map((c) => ({
+      ...c,
+      targetBytes: c.targetBytes !== undefined ? D(c.targetBytes) : undefined,
+      progressBytes: c.progressBytes !== undefined ? D(c.progressBytes) : undefined,
+      rewardBytes: D(c.rewardBytes),
+    })),
     stats: {
       ...state.stats,
       maxBps: D(state.stats.maxBps),
@@ -874,6 +940,14 @@ export function simulateOfflineProgress(
   let cronPurchases = 0;
 
   for (let i = 0; i < steps; i += 1) {
+    // Combo decay
+    if (nextState.comboTimerSec > 0) {
+      nextState.comboTimerSec = Math.max(0, nextState.comboTimerSec - dt);
+      if (nextState.comboTimerSec <= 0) {
+        nextState.comboCount = 0;
+      }
+    }
+
     // Cooldowns & buffs
     if (nextState.breachCooldownSec > 0) {
       nextState.breachCooldownSec = Math.max(0, nextState.breachCooldownSec - dt);
@@ -918,15 +992,23 @@ export function simulateOfflineProgress(
     const prod = computeProduction(nextState);
     nextState.stats.maxBps = Decimal.max(nextState.stats.maxBps, prod.totalBps);
     const earned = prod.totalBps.mul(dt);
+    let stepBreachedCount = 0;
     if (earned.gt(0)) {
       nextState.bytes = nextState.bytes.add(earned);
       nextState.runBytes = nextState.runBytes.add(earned);
       nextState.lifetimeBytes = nextState.lifetimeBytes.add(earned);
       bytesGained = bytesGained.add(earned);
 
-      const dmgRes = applyTargetDamage(nextState, earned);
+      const hitDmg = computeTargetDamageForHit(
+        nextState.activeTargetId,
+        earned,
+        false,
+        heatParams.isInRedline,
+      );
+      const dmgRes = applyTargetDamage(nextState, hitDmg);
       shardsGained += dmgRes.shardsGained;
       targetsBreached += dmgRes.breachedCount;
+      stepBreachedCount = dmgRes.breachedCount;
     }
 
     // Self-replicating botnet (T4 spawns free T1 every 10s)
@@ -950,6 +1032,31 @@ export function simulateOfflineProgress(
     cronPurchases += stepPurchases;
     if (stepPurchases > 0) {
       genMutated = true;
+    }
+
+    // Contracts progress & cooldown decay
+    const contractEvents: ContractProgressEvent[] = [];
+    if (earned.gt(0)) {
+      contractEvents.push({ kind: 'earn_bytes', bytes: earned });
+    }
+    if (stepBreachedCount > 0) {
+      contractEvents.push({ kind: 'breach_targets', amount: stepBreachedCount });
+    }
+    if (heatParams.isInRedline) {
+      contractEvents.push({ kind: 'hold_redline', amount: dt });
+    }
+    if (stepPurchases > 0) {
+      contractEvents.push({ kind: 'buy_nodes', amount: stepPurchases });
+    }
+    if (contractEvents.length > 0) {
+      const adv = advanceContractProgress(nextState.contracts, contractEvents);
+      if (adv.changed) {
+        nextState.contracts = adv.contracts;
+      }
+    }
+    const cdRes = tickContractCooldowns(nextState.contracts, dt);
+    if (cdRes.changed) {
+      nextState.contracts = cdRes.contracts;
     }
 
     // Act/research unlocks

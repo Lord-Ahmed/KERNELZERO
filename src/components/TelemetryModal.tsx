@@ -29,6 +29,9 @@ function TelemetryContent() {
       isThrottled: s.isThrottled,
       breachSurgeSec: s.breachSurgeSec,
       signalOverclockSec: s.signalOverclockSec,
+      comboCount: s.comboCount,
+      activeTargetId: s.activeTargetId,
+      breachStreak: s.breachStreak,
       prestigeCount: s.prestigeCount,
       runBytes: s.runBytes,
       lifetimeBytes: s.lifetimeBytes,
@@ -50,6 +53,8 @@ function TelemetryContent() {
         isThrottled: slice.isThrottled,
         breachSurgeSec: slice.breachSurgeSec,
         signalOverclockSec: slice.signalOverclockSec,
+        comboCount: slice.comboCount,
+        activeTargetId: slice.activeTargetId,
       }),
     [
       slice.generators,
@@ -63,6 +68,8 @@ function TelemetryContent() {
       slice.isThrottled,
       slice.breachSurgeSec,
       slice.signalOverclockSec,
+      slice.comboCount,
+      slice.activeTargetId,
     ],
   );
 
@@ -163,6 +170,18 @@ function TelemetryContent() {
       detail: breakdown.throttleActive ? 'THROTTLED (-50%)' : 'Nominal',
       tone: breakdown.throttleActive ? 'red' : 'muted',
     },
+    {
+      label: 'Keystroke Combo',
+      value: formatMult(breakdown.comboMult),
+      detail: `${breakdown.comboCount}/10 stacks`,
+      tone: breakdown.comboCount > 0 ? 'cyan' : 'muted',
+    },
+    {
+      label: 'Critical Exploit',
+      value: `×${breakdown.critMult.toFixed(1)}`,
+      detail: `${Math.round(breakdown.critChance * 100)}% chance · +0% Heat`,
+      tone: 'amber',
+    },
   ];
 
   const toneClass: Record<string, string> = {
@@ -180,6 +199,9 @@ function TelemetryContent() {
     { label: 'Run Bytes', value: formatBytes(slice.runBytes), accent: 'text-accent-emerald' },
     { label: 'Lifetime Bytes', value: formatBytes(slice.lifetimeBytes), accent: 'text-text-primary' },
     { label: 'Total Injects', value: formatNumber(slice.stats.totalClicks) },
+    { label: 'Critical Hits', value: formatNumber(slice.stats.totalCrits), accent: 'text-accent-amber' },
+    { label: 'Contracts Done', value: formatNumber(slice.stats.contractsCompleted), accent: 'text-accent-emerald' },
+    { label: 'Breach Streak', value: `${slice.breachStreak}/5`, accent: 'text-accent-cyan' },
     { label: 'Total Breaches', value: formatNumber(slice.stats.totalBreaches), accent: 'text-accent-cyan' },
     { label: 'Perfect Breaches', value: formatNumber(slice.stats.perfectBreaches), accent: 'text-accent-cyan' },
     { label: 'Ghost Evasions', value: formatNumber(slice.stats.ghostEvasions), accent: 'text-accent-amber' },

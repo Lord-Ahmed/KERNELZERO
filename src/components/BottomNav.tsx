@@ -1,4 +1,4 @@
-import { FlaskConical, Globe, Server, Shield, Skull } from 'lucide-react';
+import { ClipboardCheck, FlaskConical, Globe, Server, Shield, Skull } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
 import type { TabId } from '../engine/types';
@@ -18,6 +18,7 @@ export function BottomNav() {
     unlockedAct,
     researchUnlocked,
     claimableRoot,
+    claimableContractsCount,
   } = useGameStore(
     useShallow((s) => ({
       activeTab: s.activeTab,
@@ -25,6 +26,7 @@ export function BottomNav() {
       unlockedAct: s.unlockedAct,
       researchUnlocked: s.researchUnlocked,
       claimableRoot: computeClaimableRoot(s.lifetimeBytes, s.totalEarnedRoot),
+      claimableContractsCount: s.contracts.filter((c) => c.completed).length,
     })),
   );
 
@@ -34,6 +36,7 @@ export function BottomNav() {
   if (researchUnlocked) {
     items.push({ id: 'research', label: 'RSRCH', icon: FlaskConical, accent: 'text-accent-emerald' });
   }
+  items.push({ id: 'ops', label: 'OPS', icon: ClipboardCheck, accent: 'text-accent-cyan' });
   if (unlockedAct >= 2) {
     items.push({ id: 'network', label: 'NET', icon: Globe, accent: 'text-accent-cyan' });
   }
@@ -41,13 +44,13 @@ export function BottomNav() {
     items.push({ id: 'darknet', label: 'DARK', icon: Skull, accent: 'text-accent-cyan' });
   }
   if (unlockedAct >= 4) {
-    items.push({ id: 'kernel', label: 'KERNEL', icon: Shield, accent: 'text-accent-violet' });
+    items.push({ id: 'kernel', label: 'KERN', icon: Shield, accent: 'text-accent-violet' });
   }
 
   return (
     <nav
       aria-label="Primary navigation"
-      className="lg:hidden w-full shrink-0 border-t border-border-hairline bg-bg-root flex items-stretch"
+      className="lg:hidden w-full shrink-0 border-t border-border-hairline bg-bg-root flex items-stretch overflow-hidden"
     >
       {items.map((item) => {
         const Icon = item.icon;
@@ -58,21 +61,29 @@ export function BottomNav() {
             type="button"
             onClick={() => setActiveTab(item.id)}
             aria-current={active ? 'page' : undefined}
-            className={`relative flex-1 min-h-[50px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 font-mono text-[10px] font-bold tracking-wider transition-colors cursor-pointer ${
+            className={`relative flex-1 min-h-[52px] min-w-[44px] px-0.5 flex flex-col items-center justify-center gap-0.5 font-mono text-[9px] sm:text-[10px] font-bold tracking-wider transition-colors cursor-pointer ${
               active ? `${item.accent} bg-bg-elevated/90` : 'text-text-muted hover:text-text-primary'
             }`}
           >
             {active && (
               <span
-                className="absolute top-0 inset-x-2 h-0.5 bg-current"
+                className="absolute top-0 inset-x-1.5 h-0.5 bg-current"
                 aria-hidden="true"
               />
             )}
             <Icon className="w-4 h-4 shrink-0" />
-            <span>{item.label}</span>
+            <span className="truncate max-w-full">{item.label}</span>
+            {item.id === 'ops' && claimableContractsCount > 0 && (
+              <span
+                className="absolute top-1 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-xs bg-accent-emerald text-bg-root font-mono tabular-nums text-[9px] font-bold flex items-center justify-center leading-none"
+                aria-label={`${claimableContractsCount} claimable contracts`}
+              >
+                {claimableContractsCount}
+              </span>
+            )}
             {item.id === 'kernel' && claimableRoot >= 1 && (
               <span
-                className="animate-pulse-dot absolute top-1.5 right-3 w-2 h-2 rounded-full bg-accent-violet"
+                className="animate-pulse-dot absolute top-1.5 right-2 w-2 h-2 rounded-full bg-accent-violet"
                 aria-hidden="true"
               />
             )}

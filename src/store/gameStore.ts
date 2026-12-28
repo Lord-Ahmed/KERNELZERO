@@ -19,7 +19,18 @@ import { KERNEL_NODE_MAP, isKernelNodeUnlocked } from '../engine/data/kernelTree
 import { FACTION_MAP } from '../engine/data/factions';
 import { ACHIEVEMENTS } from '../engine/data/achievements';
 import {
+  CONTRACT_REROLL_COOLDOWN_SEC,
+  type ContractProgressEvent,
+  advanceContractProgress,
+  generateContractSlot,
+  generateInitialContracts,
+  getUnlockedContractKinds,
+  tickContractCooldowns,
+} from '../engine/data/contracts';
+import {
   BOTNET_INTERVAL_SEC,
+  COMBO_DURATION_SEC,
+  COMBO_MAX,
   FLUSH_HEAT_DROP,
   SCRUBBER_DURATION_SEC,
   THROTTLE_DURATION_SEC,
@@ -27,10 +38,18 @@ import {
   computeBuyQuantity,
   computeClaimableRoot,
   computeProduction,
+  computeTargetDamageForHit,
   getBreachCooldownDuration,
+  getBreachShardIceMultiplier,
+  getComboMultiplier,
+  getCritChance,
+  getCritMultiplier,
+  getFluxParams,
   getHeatParams,
+  getOverclockDurationIceMultiplier,
   getShardMultiplier,
   getUnlockedTargetTier,
+  isRedlineActive,
   isTargetUnlocked,
   runCronAutoBuyers,
   simulateOfflineProgress,
@@ -84,6 +103,20 @@ function appendLogInPlace(state: GameState, text: string, level: LogLevel = 'sys
   const res = pushLog(state, text, level);
   state.logs = res.logs;
   state.nextLogId = res.nextLogId;
+}
+
+function applyContractsWithLogs(
+  state: GameState,
+  events: readonly ContractProgressEvent[],
+): void {
+  if (events.length === 0) return;
+  const res = advanceContractProgress(state.contracts, events);
+  if (res.changed) {
+    state.contracts = res.contracts;
+    for (const completed of res.newlyCompleted) {
+      appendLogInPlace(state, `[CONTRACT READY] ${completed.title} — claim in OPS!`, 'ok');
+    }
+  }
 }
 
 function evaluateAchievements(
@@ -160,6 +193,8 @@ export interface BreachOutcome {
   bytesGained: string;
   shardsGained: number;
   surgeTriggered: boolean;
+  streakAfter: number;
+  streakMult: number;
 }
 
 export interface GameStore extends GameState {
@@ -179,7 +214,13 @@ export interface GameStore extends GameState {
   tick: (dtSecRaw: number) => void;
   applyOffline: (awaySec: number) => OfflineReport | null;
 
-  injectPayload: () => { gained: string; triggeredRedline: boolean; triggeredAlert: boolean };
+  injectPayload: (critRoll?: number) => {
+    gained: string;
+    triggeredRedline: boolean;
+    triggeredAlert: boolean;
+    isCrit: boolean;
+    comboCount: number;
+  };
   flushLogs: () => { ghostEvasion: boolean; bonusBytes: string };
 
   buyGenerator: (id: GeneratorId) => boolean;
@@ -193,6 +234,8 @@ export interface GameStore extends GameState {
   wipeAndReboot: () => boolean;
   toggleFlux: () => void;
   claimSignal: () => string | null;
+  claimContract: (id: number) => boolean;
+  rerollContract: (id: number) => boolean;
 
   completeBreach: (solvedDaemons: BreachDaemon[], failed: boolean) => BreachOutcome;
 
@@ -242,6 +285,11 @@ function extractGameState(s: GameStore): GameState {
     breachCooldownSec: s.breachCooldownSec,
     breachSurgeSec: s.breachSurgeSec,
     signalOverclockSec: s.signalOverclockSec,
+    comboCount: s.comboCount,
+    comboTimerSec: s.comboTimerSec,
+    breachStreak: s.breachStreak,
+    contracts: s.contracts,
+    nextContractId: s.nextContractId,
     fluxSeconds: s.fluxSeconds,
     fluxActive: s.fluxActive,
     unlockedAct: s.unlockedAct,
@@ -375,6 +423,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     s.stats.totalPlaySec += dtReal;
 
+    // Keystroke combo window decay
+    if (s.comboTimerSec > 0) {
+      s.comboTimerSec = Math.max(0, s.comboTimerSec - dtReal);
+      if (s.comboTimerSec <= 0) {
+        s.comboCount = 0;
+      }
+    }
+
     // Cooldowns & buffs
     if (s.breachCooldownSec > 0) {
       s.breachCooldownSec = Math.max(0, s.breachCooldownSec - simDt);
@@ -428,12 +484,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const prod = computeProduction(s);
     s.stats.maxBps = Decimal.max(s.stats.maxBps, prod.totalBps);
     const earned = prod.totalBps.mul(simDt);
+    let tickBreachedCount = 0;
     if (earned.gt(0)) {
       s.bytes = s.bytes.add(earned);
       s.runBytes = s.runBytes.add(earned);
       s.lifetimeBytes = s.lifetimeBytes.add(earned);
 
-      const dmgRes = applyTargetDamage(s, earned);
+      const hitDamage = computeTargetDamageForHit(
+        s.activeTargetId,
+        earned,
+        false,
+        heatParams.isInRedline,
+      );
+      const dmgRes = applyTargetDamage(s, hitDamage);
+      tickBreachedCount = dmgRes.breachedCount;
       for (const id of dmgRes.breachedIds) {
         const def = TARGET_MAP[id];
         appendLogInPlace(
@@ -477,6 +541,27 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const cronPurchases = runCronAutoBuyers(s, simDt);
     if (cronPurchases > 0) {
       stateMutatedAfterProd = true;
+    }
+
+    // Tactical Contracts progress & cooldown decay (lazy)
+    const tickContractEvents: ContractProgressEvent[] = [];
+    if (earned.gt(0)) {
+      tickContractEvents.push({ kind: 'earn_bytes', bytes: earned });
+    }
+    if (tickBreachedCount > 0) {
+      tickContractEvents.push({ kind: 'breach_targets', amount: tickBreachedCount });
+    }
+    if (heatParams.isInRedline) {
+      tickContractEvents.push({ kind: 'hold_redline', amount: simDt });
+    }
+    if (cronPurchases > 0) {
+      tickContractEvents.push({ kind: 'buy_nodes', amount: cronPurchases });
+    }
+    applyContractsWithLogs(s, tickContractEvents);
+
+    const cdRes = tickContractCooldowns(s.contracts, dtReal);
+    if (cdRes.changed) {
+      s.contracts = cdRes.contracts;
     }
 
     // Random Zero-Day Signals (Act III+)
@@ -528,22 +613,39 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
-  injectPayload: () => {
+  injectPayload: (critRoll) => {
     const current = get();
     const s = extractGameState(current);
     s.stats = { ...s.stats };
 
+    s.comboCount = Math.min(COMBO_MAX, s.comboCount + 1);
+    s.comboTimerSec = COMBO_DURATION_SEC;
+
     const prod = computeProduction(s);
-    const gained = prod.clickPower;
+    const isCrit = (critRoll ?? Math.random()) < getCritChance(s);
+    const comboMult = getComboMultiplier(s.comboCount);
+    const critMult = isCrit ? getCritMultiplier(s.activeTargetId) : 1;
+    const gained = prod.clickPower.mul(comboMult).mul(critMult);
 
     s.bytes = s.bytes.add(gained);
     s.runBytes = s.runBytes.add(gained);
     s.lifetimeBytes = s.lifetimeBytes.add(gained);
     s.stats.totalClicks += 1;
+    if (isCrit) {
+      s.stats.totalCrits += 1;
+    }
 
     // Damage active target in Act II+
+    let breachedCount = 0;
     if (s.unlockedAct >= 2) {
-      const dmgRes = applyTargetDamage(s, gained);
+      const hitDamage = computeTargetDamageForHit(
+        s.activeTargetId,
+        gained,
+        true,
+        isRedlineActive(s),
+      );
+      const dmgRes = applyTargetDamage(s, hitDamage);
+      breachedCount = dmgRes.breachedCount;
       for (const id of dmgRes.breachedIds) {
         const def = TARGET_MAP[id];
         appendLogInPlace(
@@ -559,10 +661,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
     }
 
-    // Heat accrual (active from Act II onward)
+    // Heat accrual (active from Act II onward; Critical Exploits generate +0% Heat)
     let triggeredRedline = false;
     let triggeredAlert = false;
-    if (s.unlockedAct >= 2 && !s.isThrottled) {
+    if (isCrit) {
+      appendLogInPlace(
+        s,
+        `[CRIT EXPLOIT] ${critMult.toFixed(1)}× hit (+${formatBytes(gained)}, +0% Heat).`,
+        'warn',
+      );
+      synth.playBreachSuccess();
+      hapticsAdapter.success();
+    } else if (s.unlockedAct >= 2 && !s.isThrottled) {
       const heatParams = getHeatParams(s);
       const wasInRedline = heatParams.isInRedline;
       s.heat = Math.min(100, s.heat + heatParams.heatGainPerClick);
@@ -601,6 +711,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hapticsAdapter.tap();
     }
 
+    const contractEvents: ContractProgressEvent[] = [
+      { kind: 'inject_clicks', amount: 1 },
+      { kind: 'earn_bytes', bytes: gained },
+    ];
+    if (isCrit) {
+      contractEvents.push({ kind: 'crit_hits', amount: 1 });
+    }
+    if (breachedCount > 0) {
+      contractEvents.push({ kind: 'breach_targets', amount: breachedCount });
+    }
+    applyContractsWithLogs(s, contractEvents);
+
     const prevAct = current.unlockedAct;
     const prevResearch = current.researchUnlocked;
     updateProgressionUnlocks(s);
@@ -623,6 +745,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       gained: formatBytes(gained),
       triggeredRedline,
       triggeredAlert,
+      isCrit,
+      comboCount: s.comboCount,
     };
   },
 
@@ -696,6 +820,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       `[DEPLOY] +${count} ${def.label} (${formatBytes(cost)}).`,
       'ok',
     );
+    applyContractsWithLogs(s, [{ kind: 'buy_nodes', amount: count }]);
     synth.playBuy();
     hapticsAdapter.tap();
 
@@ -956,6 +1081,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       breachCooldownSec: 0,
       breachSurgeSec: 0,
       signalOverclockSec: 0,
+      comboCount: 0,
+      comboTimerSec: 0,
+      breachStreak: 0,
       unlockedAct: 4, // All 4 acts stay unlocked after first prestige
       researchUnlocked: true,
       activeSignal: null,
@@ -964,6 +1092,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       logs: [...current.logs],
       lastSavedAt: Date.now(),
     };
+
+    const freshContracts = generateInitialContracts(s, current.nextContractId);
+    s.contracts = freshContracts.contracts;
+    s.nextContractId = freshContracts.nextContractId;
 
     appendLogInPlace(
       s,
@@ -1020,11 +1152,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message = `+${reward} 0x Shards`;
       appendLogInPlace(s, `[ZERO-DAY DROP] Recovered ${message}!`, 'cyan');
     } else {
-      s.signalOverclockSec = Math.max(s.signalOverclockSec, 20);
-      message = '20s ×2.5 Overclock';
+      const ocDur = 20 * getOverclockDurationIceMultiplier(s.activeTargetId);
+      s.signalOverclockSec = Math.max(s.signalOverclockSec, ocDur);
+      const durLabel = Number.isInteger(ocDur) ? `${ocDur}s` : `${ocDur.toFixed(1)}s`;
+      message = `${durLabel} ×2.5 Overclock`;
       appendLogInPlace(s, `[ZERO-DAY DROP] Injected ${message}!`, 'warn');
     }
 
+    applyContractsWithLogs(s, [{ kind: 'claim_signals', amount: 1 }]);
     synth.playBreachSuccess();
     hapticsAdapter.success();
 
@@ -1034,6 +1169,89 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set({ ...s, achievementToasts: nextToasts });
     return message;
+  },
+
+  claimContract: (id) => {
+    const current = get();
+    const slotIndex = current.contracts.findIndex((c) => c.id === id);
+    if (slotIndex < 0) return false;
+    const slot = current.contracts[slotIndex];
+    if (!slot.completed) return false;
+
+    const s = extractGameState(current);
+    s.stats = { ...s.stats, contractsCompleted: s.stats.contractsCompleted + 1 };
+
+    if (slot.rewardBytes.gt(0)) {
+      s.bytes = s.bytes.add(slot.rewardBytes);
+      s.runBytes = s.runBytes.add(slot.rewardBytes);
+      s.lifetimeBytes = s.lifetimeBytes.add(slot.rewardBytes);
+    }
+    if (slot.rewardShards > 0) {
+      s.shards += slot.rewardShards;
+      s.totalEarnedShards += slot.rewardShards;
+    }
+    if (slot.rewardFluxSec > 0) {
+      const { maxBankSec } = getFluxParams(s);
+      s.fluxSeconds = Math.min(maxBankSec, s.fluxSeconds + slot.rewardFluxSec);
+    }
+
+    const prevAct = current.unlockedAct;
+    const prevResearch = current.researchUnlocked;
+    updateProgressionUnlocks(s);
+    handleUnlockAnnouncements(s, prevAct, prevResearch);
+
+    const otherKinds = s.contracts.filter((c) => c.id !== id).map((c) => c.kind);
+    const replacement = generateContractSlot(s.nextContractId, s, otherKinds);
+    s.contracts = s.contracts.map((c, idx) => (idx === slotIndex ? replacement : c));
+    s.nextContractId += 1;
+
+    appendLogInPlace(
+      s,
+      `[CONTRACT] Claimed "${slot.title}" (+${formatBytes(slot.rewardBytes)}${slot.rewardShards > 0 ? `, +${slot.rewardShards} 0x` : ''}${slot.rewardFluxSec > 0 ? `, +${slot.rewardFluxSec}s Flux` : ''}).`,
+      'ok',
+    );
+    synth.playBreachSuccess();
+    hapticsAdapter.success();
+
+    const nextToasts = evaluateAchievements(s, current.achievementToasts);
+    if (nextToasts.length > current.achievementToasts.length) synth.playPrestige();
+
+    const postProd = computeProduction(s);
+    s.stats.maxBps = Decimal.max(s.stats.maxBps, postProd.totalBps);
+
+    set({ ...s, achievementToasts: nextToasts });
+    return true;
+  },
+
+  rerollContract: (id) => {
+    const current = get();
+    const slotIndex = current.contracts.findIndex((c) => c.id === id);
+    if (slotIndex < 0) return false;
+    const slot = current.contracts[slotIndex];
+    if (slot.completed || slot.rerollCooldownSec > 0) return false;
+
+    const unlockedKinds = getUnlockedContractKinds(current.unlockedAct);
+    const allCurrentKinds = current.contracts.map((c) => c.kind);
+    const hasUnusedKind = unlockedKinds.some((k) => !allCurrentKinds.includes(k));
+    const avoidKinds = hasUnusedKind ? allCurrentKinds : [slot.kind];
+
+    const s = extractGameState(current);
+    const fresh = generateContractSlot(s.nextContractId, s, avoidKinds);
+    fresh.rerollCooldownSec = CONTRACT_REROLL_COOLDOWN_SEC;
+    s.contracts = s.contracts.map((c, idx) => (idx === slotIndex ? fresh : c));
+    s.nextContractId += 1;
+
+    appendLogInPlace(s, `[OPS] Rerolled contract slot -> "${fresh.title}".`, 'sys');
+    synth.playClick(30);
+    hapticsAdapter.tap();
+
+    set({
+      contracts: s.contracts,
+      nextContractId: s.nextContractId,
+      logs: s.logs,
+      nextLogId: s.nextLogId,
+    });
+    return true;
   },
 
   completeBreach: (solvedDaemons, failed) => {
@@ -1056,7 +1274,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     if (hasD2) {
-      s.breachSurgeSec = Math.max(s.breachSurgeSec, 30);
+      const surgeDur = 30 * getOverclockDurationIceMultiplier(s.activeTargetId);
+      s.breachSurgeSec = Math.max(s.breachSurgeSec, surgeDur);
       surgeTriggered = true;
     }
 
@@ -1071,7 +1290,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       s.lifetimeBytes = s.lifetimeBytes.add(bytesGained);
     }
 
+    const streakMult = 1 + current.breachStreak * 0.1;
+    const breachIceMult = getBreachShardIceMultiplier(s.activeTargetId);
     if (totalShards > 0) {
+      totalShards = Math.round(totalShards * streakMult * breachIceMult);
       s.shards += totalShards;
       s.totalEarnedShards += totalShards;
     }
@@ -1081,17 +1303,27 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
 
     if (failed || solvedCount === 0) {
+      s.breachStreak = 0;
       s.breachCooldownSec = 30;
-      appendLogInPlace(s, '[BREACH] Matrix aborted. Reduced cooldown: 30s.', 'warn');
+      appendLogInPlace(s, '[BREACH] Matrix aborted. Streak reset; cooldown 30s.', 'warn');
       synth.playAlert();
       hapticsAdapter.warning();
     } else {
+      if (solvedCount >= 2) {
+        s.breachStreak = Math.min(5, current.breachStreak + 1);
+      } else {
+        s.breachStreak = current.breachStreak;
+      }
       s.breachCooldownSec = getBreachCooldownDuration(s);
+      const surgeSecLabel = Math.round(
+        30 * getOverclockDurationIceMultiplier(s.activeTargetId) * 10,
+      ) / 10;
       appendLogInPlace(
         s,
-        `[BREACH OK] ${solvedCount}/3 daemons uploaded (+${totalShards} 0x${bytesGained.gt(0) ? `, +${formatBytes(bytesGained)}` : ''}${surgeTriggered ? ', 30s ×2 BPS' : ''}).`,
+        `[BREACH OK] ${solvedCount}/3 daemons uploaded (+${totalShards} 0x${bytesGained.gt(0) ? `, +${formatBytes(bytesGained)}` : ''}${surgeTriggered ? `, ${surgeSecLabel}s ×2 BPS` : ''}${s.breachStreak > 0 ? `, Streak ${s.breachStreak}/5` : ''}).`,
         'ok',
       );
+      applyContractsWithLogs(s, [{ kind: 'breach_matrix', amount: 1 }]);
       synth.playBreachSuccess();
       hapticsAdapter.success();
     }
@@ -1113,6 +1345,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       bytesGained: formatBytes(bytesGained),
       shardsGained: totalShards,
       surgeTriggered,
+      streakAfter: s.breachStreak,
+      streakMult,
     };
   },
 

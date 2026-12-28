@@ -174,10 +174,135 @@ describe('engine/save & Immutable Cron persistence', () => {
     };
     const migrated = migrateSave(rawCopy);
     expect(migrated).not.toBeNull();
-    expect(migrated?.version).toBe(2);
+    expect(migrated?.version).toBe(3);
     expect((migrated?.stats as Record<string, unknown>).maxBps).toBe('0');
+    expect((migrated?.stats as Record<string, unknown>).totalCrits).toBe(0);
+    expect((migrated?.stats as Record<string, unknown>).contractsCompleted).toBe(0);
     expect(rawCopy.version).toBe(1);
     expect('maxBps' in rawCopy.stats).toBe(false);
+    expect('totalCrits' in rawCopy.stats).toBe(false);
+    expect(imported.state.contracts).toHaveLength(3);
+  });
+
+  it('roundtrips SAVE_VERSION = 3 combo, streak, crit stats, and huge Decimal contracts (> 1e350)', () => {
+    const state = createInitialState(1700000000000);
+    state.comboCount = 7;
+    state.comboTimerSec = 1.6;
+    state.breachStreak = 4;
+    state.stats.totalCrits = 33;
+    state.stats.contractsCompleted = 19;
+    state.contracts = [
+      {
+        id: 11,
+        kind: 'earn_bytes',
+        category: 'RECON',
+        title: 'Bandwidth Exfiltration',
+        description: 'Huge target',
+        targetValue: 100,
+        progress: 50,
+        targetBytes: D('2.0e420'),
+        progressBytes: D('1.0e420'),
+        rewardBytes: D('9.5e380'),
+        rewardShards: 24,
+        rewardFluxSec: 180,
+        rerollCooldownSec: 12.5,
+        completed: false,
+      },
+      {
+        id: 12,
+        kind: 'crit_hits',
+        category: 'OVERCLOCK',
+        title: 'Zero-Day Precision',
+        description: 'Crit hits',
+        targetValue: 5,
+        progress: 5,
+        rewardBytes: D('5.0e390'),
+        rewardShards: 14,
+        rewardFluxSec: 150,
+        rerollCooldownSec: 0,
+        completed: true,
+      },
+    ];
+    state.nextContractId = 13;
+
+    const encoded = exportSaveBase64(state);
+    const res = importSaveBase64(encoded);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.state.comboCount).toBe(7);
+    expect(res.state.comboTimerSec).toBeCloseTo(1.6, 6);
+    expect(res.state.breachStreak).toBe(4);
+    expect(res.state.stats.totalCrits).toBe(33);
+    expect(res.state.stats.contractsCompleted).toBe(19);
+    expect(res.state.nextContractId).toBe(13);
+    expect(res.state.contracts).toHaveLength(2);
+    expect(res.state.contracts[0].targetBytes?.eq(D('2.0e420'))).toBe(true);
+    expect(res.state.contracts[0].progressBytes?.eq(D('1.0e420'))).toBe(true);
+    expect(res.state.contracts[0].rewardBytes.eq(D('9.5e380'))).toBe(true);
+    expect(res.state.contracts[0].progress).toBeCloseTo(50, 3);
+    expect(res.state.contracts[0].completed).toBe(false);
+    expect(res.state.contracts[0].rerollCooldownSec).toBeCloseTo(12.5, 6);
+    expect(res.state.contracts[1].completed).toBe(true);
+  });
+
+  it('imports a real v2 Base64 payload cleanly into v3 with 3 generated contracts without mutating input', () => {
+    const baseState = createInitialState(1700000000000);
+    baseState.bytes = D('1.5e20');
+    baseState.unlockedAct = 3;
+    baseState.stats.maxBps = D('2.5e12');
+    const v3Serialized = serializeState(baseState);
+
+    const v2Stats: Record<string, unknown> = {
+      totalClicks: v3Serialized.stats.totalClicks,
+      totalBreaches: v3Serialized.stats.totalBreaches,
+      perfectBreaches: v3Serialized.stats.perfectBreaches,
+      ghostEvasions: v3Serialized.stats.ghostEvasions,
+      redlineReached: v3Serialized.stats.redlineReached,
+      signalsClaimed: v3Serialized.stats.signalsClaimed,
+      startedAt: v3Serialized.stats.startedAt,
+      totalPlaySec: v3Serialized.stats.totalPlaySec,
+      maxBps: v3Serialized.stats.maxBps,
+    };
+    const v2Data: Record<string, unknown> = {
+      ...v3Serialized,
+      version: 2,
+      stats: v2Stats,
+    };
+    delete v2Data.comboCount;
+    delete v2Data.comboTimerSec;
+    delete v2Data.breachStreak;
+    delete v2Data.contracts;
+    delete v2Data.nextContractId;
+
+    const envelope = {
+      v: 2,
+      d: v2Data,
+      c: fnv1aChecksum(JSON.stringify(v2Data)),
+    };
+    const v2Base64 = encodeUtf8Base64(JSON.stringify(envelope));
+    const imported = importSaveBase64(v2Base64);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+
+    expect(imported.state.unlockedAct).toBe(3);
+    expect(imported.state.stats.maxBps.eq(D('2.5e12'))).toBe(true);
+    expect(imported.state.comboCount).toBe(0);
+    expect(imported.state.breachStreak).toBe(0);
+    expect(imported.state.stats.totalCrits).toBe(0);
+    expect(imported.state.stats.contractsCompleted).toBe(0);
+    expect(imported.state.contracts).toHaveLength(3);
+    expect(imported.state.nextContractId).toBeGreaterThanOrEqual(4);
+
+    // Non-mutating migrateSave check on v2 input
+    const rawV2Copy = JSON.parse(JSON.stringify(v2Data)) as {
+      version: number;
+      stats: Record<string, unknown>;
+    };
+    const migrated = migrateSave(rawV2Copy);
+    expect(migrated?.version).toBe(3);
+    expect(rawV2Copy.version).toBe(2);
+    expect('totalCrits' in rawV2Copy.stats).toBe(false);
   });
 
   it('buyAllAffordableUpgrades buys cheapest-first, skips unaffordable, deducts exact cost, and is no-op when 0 affordable', () => {
@@ -285,13 +410,26 @@ describe('engine/save & Immutable Cron persistence', () => {
     const sim = simulateOfflineProgress(offlineInput, 60);
     expect(sim.nextState.stats.maxBps.gt(0)).toBe(true);
 
-    // 8. wipeAndReboot preserves lifetime stats.maxBps
-    useGameStore.setState({ lifetimeBytes: D(5e8), totalEarnedRoot: 0 });
+    // 8. wipeAndReboot preserves lifetime stats.maxBps and resets combo/streak + regenerates 3 post-wipe contracts
+    useGameStore.setState({
+      lifetimeBytes: D(5e8),
+      totalEarnedRoot: 0,
+      comboCount: 6,
+      comboTimerSec: 1.5,
+      breachStreak: 4,
+    });
+    const oldFirstId = useGameStore.getState().contracts[0]?.id;
     expect(useGameStore.getState().wipeAndReboot()).toBe(true);
-    expect(useGameStore.getState().stats.maxBps.eq(peakBeforeWipe)).toBe(true);
+    const afterWipe = useGameStore.getState();
+    expect(afterWipe.stats.maxBps.eq(peakBeforeWipe)).toBe(true);
+    expect(afterWipe.comboCount).toBe(0);
+    expect(afterWipe.comboTimerSec).toBe(0);
+    expect(afterWipe.breachStreak).toBe(0);
+    expect(afterWipe.contracts).toHaveLength(3);
+    expect(afterWipe.contracts[0].id).not.toBe(oldFirstId);
   });
 
-  it('tick() uses lazy cloning and keeps unchanged generators/targets/achievements/logs references stable', () => {
+  it('tick() uses lazy cloning and keeps unchanged generators/targets/achievements/logs/contracts references stable', () => {
     useGameStore.getState().hardReset();
     const before = useGameStore.getState();
 
@@ -305,5 +443,6 @@ describe('engine/save & Immutable Cron persistence', () => {
     expect(after.logs).toBe(before.logs);
     expect(after.cronTimers).toBe(before.cronTimers);
     expect(after.achievementToasts).toBe(before.achievementToasts);
+    expect(after.contracts).toBe(before.contracts);
   });
 });

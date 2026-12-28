@@ -7,7 +7,17 @@ import { CRON_TIERS, SHARD_SHOP_ITEMS } from './data/shardShop';
 import { KERNEL_NODES } from './data/kernelTree';
 import { FACTIONS } from './data/factions';
 import { ACHIEVEMENTS } from './data/achievements';
+import {
+  ALL_CONTRACT_KINDS,
+  CONTRACT_REROLL_COOLDOWN_SEC,
+  CONTRACT_SLOT_COUNT,
+  generateInitialContracts,
+} from './data/contracts';
+import { COMBO_DURATION_SEC, COMBO_MAX } from './math';
 import type {
+  ContractCategory,
+  ContractKind,
+  ContractSlot,
   CronTier,
   FactionId,
   GameState,
@@ -20,7 +30,7 @@ import type {
   ZeroDaySignal,
 } from './types';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 interface SerializedGenerator {
   boughtCount: number;
@@ -34,14 +44,33 @@ interface SerializedTarget {
 
 export interface SerializedStats {
   totalClicks: number;
+  totalCrits: number;
   totalBreaches: number;
   perfectBreaches: number;
   ghostEvasions: number;
   redlineReached: boolean;
   signalsClaimed: number;
+  contractsCompleted: number;
   startedAt: number;
   totalPlaySec: number;
   maxBps: string;
+}
+
+export interface SerializedContract {
+  id: number;
+  kind: ContractKind;
+  category: ContractCategory;
+  title: string;
+  description: string;
+  targetValue: number;
+  progress: number;
+  targetBytes?: string;
+  progressBytes?: string;
+  rewardBytes: string;
+  rewardShards: number;
+  rewardFluxSec: number;
+  rerollCooldownSec: number;
+  completed: boolean;
 }
 
 export interface SerializedSave {
@@ -73,6 +102,11 @@ export interface SerializedSave {
   breachCooldownSec: number;
   breachSurgeSec: number;
   signalOverclockSec: number;
+  comboCount: number;
+  comboTimerSec: number;
+  breachStreak: number;
+  contracts: SerializedContract[];
+  nextContractId: number;
   fluxSeconds: number;
   fluxActive: boolean;
   unlockedAct: 1 | 2 | 3 | 4;
@@ -183,6 +217,26 @@ export function serializeState(state: GameState): SerializedSave {
     breachCooldownSec: state.breachCooldownSec,
     breachSurgeSec: state.breachSurgeSec,
     signalOverclockSec: state.signalOverclockSec,
+    comboCount: state.comboCount,
+    comboTimerSec: state.comboTimerSec,
+    breachStreak: state.breachStreak,
+    contracts: state.contracts.map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      category: c.category,
+      title: c.title,
+      description: c.description,
+      targetValue: c.targetValue,
+      progress: c.progress,
+      ...(c.targetBytes !== undefined ? { targetBytes: c.targetBytes.toString() } : {}),
+      ...(c.progressBytes !== undefined ? { progressBytes: c.progressBytes.toString() } : {}),
+      rewardBytes: c.rewardBytes.toString(),
+      rewardShards: Math.max(0, Math.floor(c.rewardShards)),
+      rewardFluxSec: Math.max(0, Math.floor(c.rewardFluxSec)),
+      rerollCooldownSec: Math.max(0, c.rerollCooldownSec),
+      completed: c.completed,
+    })),
+    nextContractId: Math.max(1, Math.floor(state.nextContractId)),
     fluxSeconds: state.fluxSeconds,
     fluxActive: state.fluxActive,
     unlockedAct: state.unlockedAct,
@@ -193,11 +247,13 @@ export function serializeState(state: GameState): SerializedSave {
     singularityModalShown: state.singularityModalShown,
     stats: {
       totalClicks: state.stats.totalClicks,
+      totalCrits: state.stats.totalCrits,
       totalBreaches: state.stats.totalBreaches,
       perfectBreaches: state.stats.perfectBreaches,
       ghostEvasions: state.stats.ghostEvasions,
       redlineReached: state.stats.redlineReached,
       signalsClaimed: state.stats.signalsClaimed,
+      contractsCompleted: state.stats.contractsCompleted,
       startedAt: state.stats.startedAt,
       totalPlaySec: state.stats.totalPlaySec,
       maxBps: state.stats.maxBps.toString(),
@@ -236,6 +292,27 @@ export function migrateSave(raw: unknown): Record<string, unknown> | null {
       obj.stats = { maxBps: '0' };
     }
     obj.version = 2;
+  }
+
+  // Migration v2 -> v3: combo/streak/contracts/crit stats without mutating input
+  if (version < 3) {
+    if (obj.stats && typeof obj.stats === 'object' && !Array.isArray(obj.stats)) {
+      const clonedStats = { ...(obj.stats as Record<string, unknown>) };
+      if (clonedStats.totalCrits === undefined) {
+        clonedStats.totalCrits = 0;
+      }
+      if (clonedStats.contractsCompleted === undefined) {
+        clonedStats.contractsCompleted = 0;
+      }
+      obj.stats = clonedStats;
+    } else {
+      obj.stats = { maxBps: '0', totalCrits: 0, contractsCompleted: 0 };
+    }
+    if (obj.comboCount === undefined) obj.comboCount = 0;
+    if (obj.comboTimerSec === undefined) obj.comboTimerSec = 0;
+    if (obj.breachStreak === undefined) obj.breachStreak = 0;
+    if (obj.nextContractId === undefined) obj.nextContractId = 1;
+    obj.version = 3;
   }
 
   return obj;
@@ -352,6 +429,12 @@ export function deserializeState(raw: unknown): GameState | null {
   base.breachCooldownSec = safeNumber(migrated.breachCooldownSec, 0, 0, 120);
   base.breachSurgeSec = safeNumber(migrated.breachSurgeSec, 0, 0, 600);
   base.signalOverclockSec = safeNumber(migrated.signalOverclockSec, 0, 0, 600);
+  base.comboCount = Math.floor(safeNumber(migrated.comboCount, 0, 0, COMBO_MAX));
+  base.comboTimerSec = safeNumber(migrated.comboTimerSec, 0, 0, COMBO_DURATION_SEC);
+  if (base.comboTimerSec <= 0) {
+    base.comboCount = 0;
+  }
+  base.breachStreak = Math.floor(safeNumber(migrated.breachStreak, 0, 0, 5));
   base.fluxSeconds = safeNumber(migrated.fluxSeconds, 0, 0, 8 * 3600);
   base.fluxActive = safeBool(migrated.fluxActive, false);
 
@@ -373,15 +456,133 @@ export function deserializeState(raw: unknown): GameState | null {
     );
     base.stats = {
       totalClicks: Math.floor(safeNumber(rawStats.totalClicks, 0, 0)),
+      totalCrits: Math.floor(safeNumber(rawStats.totalCrits, 0, 0)),
       totalBreaches: Math.floor(safeNumber(rawStats.totalBreaches, 0, 0)),
       perfectBreaches: Math.floor(safeNumber(rawStats.perfectBreaches, 0, 0)),
       ghostEvasions: Math.floor(safeNumber(rawStats.ghostEvasions, 0, 0)),
       redlineReached: safeBool(rawStats.redlineReached, false),
       signalsClaimed: Math.floor(safeNumber(rawStats.signalsClaimed, 0, 0)),
+      contractsCompleted: Math.floor(safeNumber(rawStats.contractsCompleted, 0, 0)),
       startedAt: safeNumber(rawStats.startedAt, base.stats.startedAt, 0),
       totalPlaySec: safeNumber(rawStats.totalPlaySec, 0, 0),
       maxBps: parsedMaxBps.lt(0) ? D(0) : parsedMaxBps,
     };
+  }
+
+  const parsedNextContractId = Math.floor(safeNumber(migrated.nextContractId, 1, 1));
+  const validContractKinds = new Set<string>(ALL_CONTRACT_KINDS);
+  const parsedContracts: ContractSlot[] = [];
+
+  if (Array.isArray(migrated.contracts)) {
+    for (const entry of migrated.contracts) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const rawContract = entry as Partial<SerializedContract>;
+      if (typeof rawContract.kind !== 'string' || !validContractKinds.has(rawContract.kind)) {
+        continue;
+      }
+      const kind = rawContract.kind as ContractKind;
+      const category: ContractCategory =
+        rawContract.category === 'INTRUSION' || rawContract.category === 'OVERCLOCK'
+          ? rawContract.category
+          : 'RECON';
+      const id = Math.floor(safeNumber(rawContract.id, parsedContracts.length + 1, 1));
+      const targetValue = Math.max(1, safeNumber(rawContract.targetValue, 1, 1));
+      const rewardBytesRaw = D(
+        typeof rawContract.rewardBytes === 'string' || typeof rawContract.rewardBytes === 'number'
+          ? rawContract.rewardBytes
+          : 120,
+      );
+      const rewardBytes = rewardBytesRaw.lt(0) ? D(0) : rewardBytesRaw;
+      const rewardShards = Math.floor(safeNumber(rawContract.rewardShards, 0, 0));
+      const rewardFluxSec = Math.floor(safeNumber(rawContract.rewardFluxSec, 0, 0));
+      const rerollCooldownSec = safeNumber(
+        rawContract.rerollCooldownSec,
+        0,
+        0,
+        CONTRACT_REROLL_COOLDOWN_SEC,
+      );
+      let completed = safeBool(rawContract.completed, false);
+      let progress = safeNumber(rawContract.progress, 0, 0, targetValue);
+
+      if (kind === 'earn_bytes') {
+        const targetBytesRaw = D(
+          typeof rawContract.targetBytes === 'string' || typeof rawContract.targetBytes === 'number'
+            ? rawContract.targetBytes
+            : 250,
+        );
+        const targetBytes = targetBytesRaw.lt(0) ? D(0) : targetBytesRaw;
+        const progressBytesRaw = D(
+          typeof rawContract.progressBytes === 'string' ||
+            typeof rawContract.progressBytes === 'number'
+            ? rawContract.progressBytes
+            : 0,
+        );
+        let progressBytes = progressBytesRaw.lt(0) ? D(0) : progressBytesRaw;
+
+        if (targetBytes.lte(0) || progressBytes.gte(targetBytes)) {
+          progress = 100;
+          completed = true;
+          if (targetBytes.gt(0)) {
+            progressBytes = targetBytes;
+          }
+        } else {
+          const ratio = progressBytes.div(targetBytes).mul(100).toNumber();
+          progress = Number.isFinite(ratio) ? Math.min(99.9999, Math.max(0, ratio)) : 0;
+          completed = false;
+        }
+
+        parsedContracts.push({
+          id,
+          kind,
+          category,
+          title: typeof rawContract.title === 'string' ? rawContract.title : 'Bandwidth Exfiltration',
+          description: typeof rawContract.description === 'string' ? rawContract.description : '',
+          targetValue: 100,
+          progress,
+          targetBytes,
+          progressBytes,
+          rewardBytes,
+          rewardShards,
+          rewardFluxSec,
+          rerollCooldownSec,
+          completed,
+        });
+      } else {
+        if (progress >= targetValue) {
+          progress = targetValue;
+          completed = true;
+        } else if (completed) {
+          progress = targetValue;
+        }
+
+        parsedContracts.push({
+          id,
+          kind,
+          category,
+          title: typeof rawContract.title === 'string' ? rawContract.title : kind,
+          description: typeof rawContract.description === 'string' ? rawContract.description : '',
+          targetValue,
+          progress,
+          rewardBytes,
+          rewardShards,
+          rewardFluxSec,
+          rerollCooldownSec,
+          completed,
+        });
+      }
+
+      if (parsedContracts.length >= CONTRACT_SLOT_COUNT) break;
+    }
+  }
+
+  if (parsedContracts.length === 0) {
+    const generated = generateInitialContracts(base, parsedNextContractId);
+    base.contracts = generated.contracts;
+    base.nextContractId = generated.nextContractId;
+  } else {
+    base.contracts = parsedContracts;
+    const maxId = parsedContracts.reduce((m, c) => Math.max(m, c.id), 0);
+    base.nextContractId = Math.max(parsedNextContractId, maxId + 1);
   }
 
   if (Array.isArray(migrated.logs) && migrated.logs.length > 0) {
