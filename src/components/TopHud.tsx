@@ -1,4 +1,4 @@
-import { useShallow } from 'zustand/react/shallow';
+import { useMemo } from 'react';
 import { Award, Settings, Terminal, Zap } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 import { formatBytes, formatDuration, formatNumber, formatRate } from '../engine/decimal';
@@ -18,17 +18,16 @@ export function TopHud() {
   const setAchievementsOpen = useGameStore((s) => s.setAchievementsOpen);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
 
-  const { totalBps, redlineActive, redlineMult, unlockedAchCount } = useGameStore(
-    useShallow((s) => {
-      const prod = computeProduction(s);
-      return {
-        totalBps: prod.totalBps,
-        redlineActive: prod.redlineActive,
-        redlineMult: prod.redlineMult,
-        unlockedAchCount: countUnlockedAchievements(s),
-      };
-    }),
-  );
+  const state = useGameStore((s) => s);
+  const { totalBps, redlineActive, redlineMult, unlockedAchCount } = useMemo(() => {
+    const prod = computeProduction(state);
+    return {
+      totalBps: prod.totalBps,
+      redlineActive: prod.redlineActive,
+      redlineMult: prod.redlineMult,
+      unlockedAchCount: countUnlockedAchievements(state),
+    };
+  }, [state]);
 
   return (
     <header className="w-full shrink-0 border-b border-border-hairline bg-bg-card/95 px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2">

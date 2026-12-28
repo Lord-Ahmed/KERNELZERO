@@ -1,5 +1,5 @@
+import { useMemo } from 'react';
 import { Award, Check, Lock, X } from 'lucide-react';
-import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../store/gameStore';
 import { ACHIEVEMENTS } from '../engine/data/achievements';
 import { countUnlockedAchievements, getAchievementMultiplier } from '../engine/math';
@@ -10,11 +10,13 @@ export function AchievementsModal() {
   const setOpen = useGameStore((s) => s.setAchievementsOpen);
   const achievements = useGameStore((s) => s.achievements);
   const hasQuantum = useGameStore((s) => s.kernelNodes.k_quantum);
-  const { count, mult } = useGameStore(
-    useShallow((s) => ({
-      count: countUnlockedAchievements(s),
-      mult: getAchievementMultiplier(s),
-    })),
+  const state = useGameStore((s) => s);
+  const { count, mult } = useMemo(
+    () => ({
+      count: countUnlockedAchievements(state),
+      mult: getAchievementMultiplier(state),
+    }),
+    [state],
   );
 
   return (

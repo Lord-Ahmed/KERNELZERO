@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, Flame, ShieldAlert, Terminal, Trash2 } from 'lucide-react';
 import { useGameStore } from '../store/gameStore';
 import { computeProduction, getHeatParams } from '../engine/math';
@@ -22,19 +21,18 @@ export function ActionDock() {
   const flushLogs = useGameStore((s) => s.flushLogs);
   const setBreachOpen = useGameStore((s) => s.setBreachOpen);
 
-  const { clickPower, redlineMin, redlineMax, redlineBonus, isInRedline } = useGameStore(
-    useShallow((s) => {
-      const prod = computeProduction(s);
-      const hp = getHeatParams(s);
-      return {
-        clickPower: prod.clickPower,
-        redlineMin: hp.redlineMin,
-        redlineMax: hp.redlineMax,
-        redlineBonus: hp.redlineBonus,
-        isInRedline: hp.isInRedline,
-      };
-    }),
-  );
+  const state = useGameStore((s) => s);
+  const { clickPower, redlineMin, redlineMax, redlineBonus, isInRedline } = useMemo(() => {
+    const prod = computeProduction(state);
+    const hp = getHeatParams(state);
+    return {
+      clickPower: prod.clickPower,
+      redlineMin: hp.redlineMin,
+      redlineMax: hp.redlineMax,
+      redlineBonus: hp.redlineBonus,
+      isInRedline: hp.isInRedline,
+    };
+  }, [state]);
 
   // Local high-frequency floating numbers (never stored in Zustand)
   const [popups, setPopups] = useState<FloatPopup[]>([]);

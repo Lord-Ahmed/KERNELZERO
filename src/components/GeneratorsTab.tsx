@@ -1,4 +1,4 @@
-import { useShallow } from 'zustand/react/shallow';
+import { useMemo } from 'react';
 import { useGameStore } from '../store/gameStore';
 import { GENERATORS } from '../engine/data/generators';
 import { CRON_PAIRS, CRON_TIERS } from '../engine/data/shardShop';
@@ -29,24 +29,18 @@ export function GeneratorsTab() {
   const buyGenerator = useGameStore((s) => s.buyGenerator);
   const toggleCron = useGameStore((s) => s.toggleCron);
 
-  const snapshot = useGameStore(
-    useShallow((s) => {
-      const prod = computeProduction(s);
-      return {
-        bytes: s.bytes,
-        perGenerator: prod.perGenerator,
-        shares: prod.shares,
-        generators: s.generators,
-        shardItems: s.shardItems,
-        permanentCrons: s.permanentCrons,
-        cronEnabled: s.cronEnabled,
-        hasDiscount: s.kernelNodes.k_discount,
-        hasSwarm: s.factions.includes('swarm_ai'),
-        hasDeriv: s.shardItems.deriv_link,
-        state: s,
-      };
-    }),
-  );
+  const state = useGameStore((s) => s);
+  const prod = useMemo(() => computeProduction(state), [state]);
+  const snapshot = {
+    bytes: state.bytes,
+    perGenerator: prod.perGenerator,
+    shares: prod.shares,
+    generators: state.generators,
+    shardItems: state.shardItems,
+    permanentCrons: state.permanentCrons,
+    cronEnabled: state.cronEnabled,
+    state,
+  };
 
   return (
     <div className="flex flex-col gap-3">
